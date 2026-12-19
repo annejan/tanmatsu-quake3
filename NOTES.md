@@ -73,7 +73,14 @@
 - Release build of 17 (revision 18 on the badge), played before v0.1.0: the game, the cinematics
   and the demo from the menu work, and Exit goes to the launcher. The demo takes 64 s; a key,
   also one pressed while it loads, stops it, as in the original. Played with a USB mouse.
-- Not judged by a human yet: a match's end and the next match.
+- 19 (branch network, debug build 2.2 MB, 34 AppFS pages): the badge plays on an unmodified ioq3
+  server on a PC in the same network, 4 bots on the server: 16 to 38 fps, ping 11 ms in the
+  game. Joining the Wi-Fi takes 7.3 s and 25 KB of internal RAM; linking Wi-Fi costs 58 KB more
+  at the start (235 to 177 KB free). 43 KB free in a game, steady over 9 minutes. The human: smooth, shots
+  hit. A match's end and the next match work; a change of map is tested in the PC build only.
+- Network, open: servers with sv_pure 1 refuse the client (the game code is linked in, not read
+  from pak8.pk3); hosting on the badge; the search for servers in the menu; the game stands
+  still while it joins the Wi-Fi.
 
 ## Lessons for the skill
 
@@ -133,3 +140,8 @@
   1 MB on most large maps, 3.4 MB on q3ctf2, for a few KB. Badge: yes. Belongs: storage-memory.md.
 - A test with a smaller memory budget must print the budget it got: a minimum in the engine had
   raised it. Badge: no. Belongs: storage-memory.md.
+- Wi-Fi power save makes a ping of 30 to 830 ms; after esp_wifi_set_ps(WIFI_PS_NONE) over
+  ESP-Hosted it is 4 to 17 ms, with peaks of 90. Source: main/wifi.c. Badge: yes. Belongs:
+  symptoms/4-hangs.md.
+- badge_recover on a running game leaves a crash record (an assert in IDLE0): the next start only
+  reports it and goes to the launcher. Start the app twice. Badge: yes. Belongs: diagnostics.md.
