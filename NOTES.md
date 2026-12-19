@@ -26,8 +26,9 @@
 
 - `host/`: the renderer as a library for a normal ioquake3, to compare with a real GL.
 - `host/badge/`: the app's engine, 32 bit, headless. Its memory use is the badge's.
-  All 30 maps with 4 bots: 26 load and draw. q3dm11, q3dm12, q3ctf2 and q3ctf3 need more
-  hunk or zone.
+  All 36 maps with 4 bots: 34 load and draw. q3dm11 needs more hunk, q3ctf2 3.5 MB of zone
+  for the bots' routes. The PC has more heap than the badge: what falls back to the heap must
+  have a limit there too (HUNK_HEAP_MOST).
 
 ## Builds
 
@@ -45,10 +46,14 @@
 - 6: 15.3 fps. The sound decoder's table is built once.
 - 7: 15.9 fps. 403 busy functions (197 KB) run from PSRAM: the engine's part of a frame went from
   about 36 to 31 ms in the middle of the demo. PSRAM free in the demo: 0.5 MB (was 0.74 MB).
-- 8: loops of their own for four common kinds of triangle. Not yet measured on the badge.
-- 9: curves are stitched within their group only, for a shorter load. Not yet measured on the badge.
-- 10: pk3 files are read without stdio, and the message tree is a table: both for the start.
-  Not yet measured on the badge.
+- 8: loops of their own for four common kinds of triangle (measured with build 10).
+- 9: curves are stitched within their group only, for a shorter load (measured with build 10).
+- 10: 16.2 fps. pk3 files are read without stdio, and the message tree is a table: play starts
+  23 s after the start of the app (was 39 s). q3dm7 with bots: out of hunk.
+- 11: the renderer reads a map in parts. q3dm7 plays with 4 bots, 17 fps, 0.54 MB of PSRAM free.
+  q3dm12 loads, then a joining bot runs the zone out (the error screen, no crash).
+- 12: not on the badge. 1.1 MB less in static tables.
+- 13: shorter tokens for the bots' scripts. Not yet tried on the badge.
 
 ## Lessons for the skill
 
@@ -86,3 +91,8 @@
   byte by byte through fread(), and each fread() takes a recursive FreeRTOS lock. 45 to 50% of the
   first 16 s of samples; the card itself took 0.5 s. Read with a buffer of one's own
   (patch 0014). Profile the load too, in slices. Badge: yes (the profile). Belongs: symptoms/6-slow.md.
+- A test of a memory budget must run until the last bot has joined and a match has ended: a
+  map that played for 600 frames ran the zone out at frame 2000. The peak was in parsing (a 1 KB
+  token for each word of each #define), not in what stays. Badge: yes. Belongs: storage-memory.md.
+- Quake III's renderer holds the whole .bsp (up to 8 MB) while it fills the hunk. Read the lumps
+  in parts, and load the textures before the largest lump. Badge: yes. Belongs: storage-memory.md.
