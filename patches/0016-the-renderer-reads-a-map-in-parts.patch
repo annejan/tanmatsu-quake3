@@ -1,5 +1,5 @@
 A map's file (up to 8 MB) stayed in memory while the renderer filled the hunk
-from it. It now reads the lumps that each step needs, in four passes.
+from it. It now reads the lumps that each step needs, in five passes at most.
 
 diff --git a/code/client/cl_main.c b/code/client/cl_main.c
 index ee88464..0e2f797 100644
@@ -17,18 +17,35 @@ index ee88464..0e2f797 100644
  	ri.FS_WriteFile = FS_WriteFile;
  	ri.FS_FreeFileList = FS_FreeFileList;
 diff --git a/code/qcommon/common.c b/code/qcommon/common.c
-index 7b0facb..e11c77c 100644
+index 9023de9..03c753c 100644
 --- a/code/qcommon/common.c
 +++ b/code/qcommon/common.c
-@@ -1797,7 +1797,7 @@ When the files-in-use count reaches zero, all temp memory will be deleted
+@@ -1797,11 +1797,15 @@ When the files-in-use count reaches zero, all temp memory will be deleted
  */
  // Large files while they load: from the heap.
  #define	HUNK_HEAP_MAGIC	0x89537894
 -#define	HUNK_HEAP_SIZE	(512*1024)
-+#define	HUNK_HEAP_SIZE	(2048*1024)
++#define	HUNK_HEAP_MOST	(1024*1024)	// the rest of the heap is for textures
++#define	HUNK_SPARE		(1024*1024)	// with less than this free in the hunk, use the heap
  static void	*hunk_heapTemp[16];
  int	hunk_heapTempBytes;
  
+ static void *Hunk_AllocateHeapTemp( int size ) {
++	if ( hunk_heapTempBytes + size > HUNK_HEAP_MOST ) {
++		return NULL;
++	}
+ 	for ( int i = 0; i < ARRAY_LEN( hunk_heapTemp ); i++ ) {
+ 		if ( !hunk_heapTemp[i] ) {
+ 			hunkHeader_t *hdr = malloc( size );
+@@ -1845,7 +1849,7 @@ void *Hunk_AllocateTempMemory( int size ) {
+ 
+ 	size = PAD(size, sizeof(intptr_t)) + sizeof( hunkHeader_t );
+ 
+-	if ( size >= HUNK_HEAP_SIZE || hunk_temp->temp + hunk_permanent->permanent + size > s_hunkTotal ) {
++	if ( hunk_temp->temp + hunk_permanent->permanent + size > s_hunkTotal - HUNK_SPARE ) {
+ 		buf = Hunk_AllocateHeapTemp( size );
+ 		if ( buf ) {
+ 			return buf;
 diff --git a/code/qcommon/files.c b/code/qcommon/files.c
 index b3b9f1e..f77a914 100644
 --- a/code/qcommon/files.c
@@ -90,10 +107,10 @@ index c44cda8..6a6d6cc 100644
  	void	(*FS_FreeFileList)( char **filelist );
  	void	(*FS_WriteFile)( const char *qpath, const void *buffer, int size );
 diff --git a/code/renderergl1/tr_bsp.c b/code/renderergl1/tr_bsp.c
-index 8393dff..d6b4977 100644
+index 8393dff..82205f8 100644
 --- a/code/renderergl1/tr_bsp.c
 +++ b/code/renderergl1/tr_bsp.c
-@@ -34,7 +34,16 @@ void RE_LoadWorldMap( const char *name );
+@@ -34,7 +34,17 @@ void RE_LoadWorldMap( const char *name );
  */
  
  static	world_t		s_worldData;
@@ -104,6 +121,7 @@ index 8393dff..d6b4977 100644
 +static	byte		*lumpData[HEADER_LUMPS];
 +static	int			lumpOrder[HEADER_LUMPS];	// as read, to free the last one first
 +static	int			lumpsRead;
++static	qboolean	mapFileOpen;
 +
 +static byte *R_LumpData( const lump_t *l ) {
 +	return lumpData[l - mapHeader.lumps];
@@ -111,7 +129,7 @@ index 8393dff..d6b4977 100644
  
  int			c_subdivisions;
  int			c_gridVerts;
-@@ -132,8 +141,8 @@ R_LoadLightmaps
+@@ -132,8 +142,8 @@ R_LoadLightmaps
  ===============
  */
  #define	LIGHTMAP_SIZE	128
@@ -122,7 +140,7 @@ index 8393dff..d6b4977 100644
  	int			len;
  	byte		image[LIGHTMAP_SIZE*LIGHTMAP_SIZE*4];
  	int			i, j;
-@@ -143,8 +152,6 @@ static	void R_LoadLightmaps( lump_t *l ) {
+@@ -143,8 +153,6 @@ static	void R_LoadLightmaps( lump_t *l ) {
  	if ( !len ) {
  		return;
  	}
@@ -131,7 +149,7 @@ index 8393dff..d6b4977 100644
  	// we are about to upload textures
  	R_IssuePendingRenderCommands();
  
-@@ -164,7 +171,11 @@ static	void R_LoadLightmaps( lump_t *l ) {
+@@ -164,7 +172,11 @@ static	void R_LoadLightmaps( lump_t *l ) {
  	tr.lightmaps = ri.Hunk_Alloc( tr.numLightmaps * sizeof(image_t *), h_low );
  	for ( i = 0 ; i < tr.numLightmaps ; i++ ) {
  		// expand the 24 bit on-disk to 32 bit
@@ -144,7 +162,7 @@ index 8393dff..d6b4977 100644
  
  		if ( r_lightmap->integer == 2 )
  		{	// color code by intensity as development tool	(FIXME: check range)
-@@ -202,6 +213,7 @@ static	void R_LoadLightmaps( lump_t *l ) {
+@@ -202,6 +214,7 @@ static	void R_LoadLightmaps( lump_t *l ) {
  		tr.lightmaps[i] = R_CreateImage( va("*lightmap%d",i), image, 
  			LIGHTMAP_SIZE, LIGHTMAP_SIZE, IMGTYPE_COLORALPHA,
  			IMGFLAG_NOLIGHTSCALE | IMGFLAG_NO_COMPRESSION | IMGFLAG_CLAMPTOEDGE, 0 );
@@ -152,7 +170,7 @@ index 8393dff..d6b4977 100644
  	}
  
  	if ( r_lightmap->integer == 2 )	{
-@@ -240,7 +252,7 @@ static	void R_LoadVisibility( lump_t *l ) {
+@@ -240,7 +253,7 @@ static	void R_LoadVisibility( lump_t *l ) {
  	if ( !len ) {
  		return;
  	}
@@ -161,7 +179,7 @@ index 8393dff..d6b4977 100644
  
  	s_worldData.numClusters = LittleLong( ((int *)buf)[0] );
  	s_worldData.clusterBytes = LittleLong( ((int *)buf)[1] );
-@@ -1270,6 +1282,22 @@ void R_MovePatchSurfacesToHunk(void) {
+@@ -1270,6 +1283,22 @@ void R_MovePatchSurfacesToHunk(void) {
  	}
  }
  
@@ -184,7 +202,7 @@ index 8393dff..d6b4977 100644
  /*
  ===============
  R_LoadSurfaces
-@@ -1289,16 +1317,16 @@ static	void R_LoadSurfaces( lump_t *surfs, lump_t *verts, lump_t *indexLump ) {
+@@ -1289,16 +1318,16 @@ static	void R_LoadSurfaces( lump_t *surfs, lump_t *verts, lump_t *indexLump ) {
  	numTriSurfs = 0;
  	numFlares = 0;
  
@@ -204,7 +222,7 @@ index 8393dff..d6b4977 100644
  	if ( indexLump->filelen % sizeof(*indexes))
  		ri.Error (ERR_DROP, "LoadMap: funny lump size in %s",s_worldData.name);
  
-@@ -1359,7 +1387,7 @@ static	void R_LoadSubmodels( lump_t *l ) {
+@@ -1359,7 +1388,7 @@ static	void R_LoadSubmodels( lump_t *l ) {
  	bmodel_t	*out;
  	int			i, j, count;
  
@@ -213,7 +231,7 @@ index 8393dff..d6b4977 100644
  	if (l->filelen % sizeof(*in))
  		ri.Error (ERR_DROP, "LoadMap: funny lump size in %s",s_worldData.name);
  	count = l->filelen / sizeof(*in);
-@@ -1420,7 +1448,7 @@ static	void R_LoadNodesAndLeafs (lump_t *nodeLump, lump_t *leafLump) {
+@@ -1420,7 +1449,7 @@ static	void R_LoadNodesAndLeafs (lump_t *nodeLump, lump_t *leafLump) {
  	mnode_t 	*out;
  	int			numNodes, numLeafs;
  
@@ -222,7 +240,7 @@ index 8393dff..d6b4977 100644
  	if (nodeLump->filelen % sizeof(dnode_t) ||
  		leafLump->filelen % sizeof(dleaf_t) ) {
  		ri.Error (ERR_DROP, "LoadMap: funny lump size in %s",s_worldData.name);
-@@ -1459,7 +1487,7 @@ static	void R_LoadNodesAndLeafs (lump_t *nodeLump, lump_t *leafLump) {
+@@ -1459,7 +1488,7 @@ static	void R_LoadNodesAndLeafs (lump_t *nodeLump, lump_t *leafLump) {
  	}
  	
  	// load leafs
@@ -231,7 +249,7 @@ index 8393dff..d6b4977 100644
  	for ( i=0 ; i<numLeafs ; i++, inLeaf++, out++)
  	{
  		for (j=0 ; j<3 ; j++)
-@@ -1495,7 +1523,7 @@ static	void R_LoadShaders( lump_t *l ) {
+@@ -1495,7 +1524,7 @@ static	void R_LoadShaders( lump_t *l ) {
  	int		i, count;
  	dshader_t	*in, *out;
  	
@@ -240,7 +258,7 @@ index 8393dff..d6b4977 100644
  	if (l->filelen % sizeof(*in))
  		ri.Error (ERR_DROP, "LoadMap: funny lump size in %s",s_worldData.name);
  	count = l->filelen / sizeof(*in);
-@@ -1524,7 +1552,7 @@ static	void R_LoadMarksurfaces (lump_t *l)
+@@ -1524,7 +1553,7 @@ static	void R_LoadMarksurfaces (lump_t *l)
  	int		*in;
  	msurface_t **out;
  	
@@ -249,7 +267,7 @@ index 8393dff..d6b4977 100644
  	if (l->filelen % sizeof(*in))
  		ri.Error (ERR_DROP, "LoadMap: funny lump size in %s",s_worldData.name);
  	count = l->filelen / sizeof(*in);
-@@ -1553,7 +1581,7 @@ static	void R_LoadPlanes( lump_t *l ) {
+@@ -1553,7 +1582,7 @@ static	void R_LoadPlanes( lump_t *l ) {
  	int			count;
  	int			bits;
  	
@@ -258,7 +276,7 @@ index 8393dff..d6b4977 100644
  	if (l->filelen % sizeof(*in))
  		ri.Error (ERR_DROP, "LoadMap: funny lump size in %s",s_worldData.name);
  	count = l->filelen / sizeof(*in);
-@@ -1602,7 +1630,7 @@ static	void R_LoadFogs( lump_t *l, lump_t *brushesLump, lump_t *sidesLump ) {
+@@ -1602,7 +1631,7 @@ static	void R_LoadFogs( lump_t *l, lump_t *brushesLump, lump_t *sidesLump ) {
  	float		d;
  	int			firstSide;
  
@@ -267,7 +285,7 @@ index 8393dff..d6b4977 100644
  	if (l->filelen % sizeof(*fogs)) {
  		ri.Error (ERR_DROP, "LoadMap: funny lump size in %s",s_worldData.name);
  	}
-@@ -1617,13 +1645,13 @@ static	void R_LoadFogs( lump_t *l, lump_t *brushesLump, lump_t *sidesLump ) {
+@@ -1617,13 +1646,13 @@ static	void R_LoadFogs( lump_t *l, lump_t *brushesLump, lump_t *sidesLump ) {
  		return;
  	}
  
@@ -283,7 +301,7 @@ index 8393dff..d6b4977 100644
  	if (sidesLump->filelen % sizeof(*sides)) {
  		ri.Error (ERR_DROP, "LoadMap: funny lump size in %s",s_worldData.name);
  	}
-@@ -1735,7 +1763,7 @@ void R_LoadLightGrid( lump_t *l ) {
+@@ -1735,7 +1764,7 @@ void R_LoadLightGrid( lump_t *l ) {
  	}
  
  	w->lightGridData = ri.Hunk_Alloc( l->filelen, h_low );
@@ -292,7 +310,7 @@ index 8393dff..d6b4977 100644
  
  	// deal with overbright bits
  	for ( i = 0 ; i < numGridPoints ; i++ ) {
-@@ -1760,7 +1788,7 @@ void R_LoadEntities( lump_t *l ) {
+@@ -1760,7 +1789,7 @@ void R_LoadEntities( lump_t *l ) {
  	w->lightGridSize[1] = 64;
  	w->lightGridSize[2] = 128;
  
@@ -301,7 +319,7 @@ index 8393dff..d6b4977 100644
  
  	// store for reference by the cgame
  	w->entityString = ri.Hunk_Alloc( l->filelen + 1, h_low );
-@@ -1842,6 +1870,71 @@ qboolean R_GetEntityToken( char *buffer, int size ) {
+@@ -1842,6 +1871,89 @@ qboolean R_GetEntityToken( char *buffer, int size ) {
  	}
  }
  
@@ -310,16 +328,35 @@ index 8393dff..d6b4977 100644
 +R_ReadLumps
 +
 +Reads lumps of the map in one pass through the file, whatever their order in it.
-+LUMP_LIGHTMAPS becomes textures on the way.
++LUMP_LIGHTMAPS becomes textures on the way. Without lumps: closes the file.
 +=================
 +*/
 +static void R_ReadLumps( const int *list, int count ) {
-+	fileHandle_t	file;
-+	int				i, at = 0;
++	static fileHandle_t	file;
++	static int			at;		// the position in the file
++	int					i;
 +
-+	ri.FS_FOpenFileRead( s_worldData.name, &file, qtrue );
-+	if ( !file ) {
-+		ri.Error( ERR_DROP, "RE_LoadWorldMap: %s not found", s_worldData.name );
++	// go on from the last call, if these lumps are all further on in the file
++	for ( i = 0; i < count && mapFileOpen; i++ ) {
++		if ( mapHeader.lumps[list[i]].filelen > 0 && mapHeader.lumps[list[i]].fileofs < at ) {
++			ri.FS_FCloseFile( file );
++			mapFileOpen = qfalse;
++		}
++	}
++	if ( count == 0 ) {
++		if ( mapFileOpen ) {
++			ri.FS_FCloseFile( file );
++			mapFileOpen = qfalse;
++		}
++		return;
++	}
++	if ( !mapFileOpen ) {
++		ri.FS_FOpenFileRead( s_worldData.name, &file, qtrue );
++		if ( !file ) {
++			ri.Error( ERR_DROP, "RE_LoadWorldMap: %s not found", s_worldData.name );
++		}
++		mapFileOpen = qtrue;
++		at = 0;
 +	}
 +	while ( 1 ) {
 +		const lump_t	*next = NULL;
@@ -359,7 +396,6 @@ index 8393dff..d6b4977 100644
 +			at = next->fileofs + len;
 +		}
 +	}
-+	ri.FS_FCloseFile( file );
 +}
 +
 +static void R_FreeLumps( void ) {
@@ -373,7 +409,7 @@ index 8393dff..d6b4977 100644
  /*
  =================
  RE_LoadWorldMap
-@@ -1852,11 +1945,13 @@ Called directly from cgame
+@@ -1852,11 +1964,14 @@ Called directly from cgame
  void RE_LoadWorldMap( const char *name ) {
  	int			i;
  	dheader_t	*header;
@@ -386,12 +422,13 @@ index 8393dff..d6b4977 100644
 +	static const int	first[] = { LUMP_SHADERS, LUMP_PLANES, LUMP_BRUSHES, LUMP_BRUSHSIDES, LUMP_LIGHTMAPS, LUMP_FOGS };
 +	static const int	shaders[] = { LUMP_SURFACES };
 +	static const int	surfaces[] = { LUMP_DRAWVERTS, LUMP_DRAWINDEXES };
-+	static const int	rest[] = { LUMP_LEAFSURFACES, LUMP_NODES, LUMP_LEAFS, LUMP_MODELS, LUMP_VISIBILITY,
-+		LUMP_ENTITIES, LUMP_LIGHTGRID };
++	static const int	nodes[] = { LUMP_LEAFSURFACES, LUMP_NODES, LUMP_LEAFS, LUMP_MODELS };
++	static const int	rest[] = { LUMP_VISIBILITY, LUMP_ENTITIES };
++	static const int	grid[] = { LUMP_LIGHTGRID };
  
  	if ( tr.worldMapLoaded ) {
  		ri.Error( ERR_DROP, "ERROR: attempted to redundantly load world map" );
-@@ -1873,10 +1968,14 @@ void RE_LoadWorldMap( const char *name ) {
+@@ -1873,10 +1988,14 @@ void RE_LoadWorldMap( const char *name ) {
  	tr.worldMapLoaded = qtrue;
  
  	// load it
@@ -408,7 +445,7 @@ index 8393dff..d6b4977 100644
  
  	// clear tr.world so if the level fails to load, the next
  	// try will not look at the partially loaded version
-@@ -1891,8 +1990,7 @@ void RE_LoadWorldMap( const char *name ) {
+@@ -1891,8 +2010,7 @@ void RE_LoadWorldMap( const char *name ) {
  	startMarker = ri.Hunk_Alloc(0, h_low);
  	c_gridVerts = 0;
  
@@ -418,7 +455,7 @@ index 8393dff..d6b4977 100644
  
  	i = LittleLong (header->version);
  	if ( i != BSP_VERSION ) {
-@@ -1906,23 +2004,28 @@ void RE_LoadWorldMap( const char *name ) {
+@@ -1906,23 +2024,33 @@ void RE_LoadWorldMap( const char *name ) {
  	}
  
  	// load into heap
@@ -433,14 +470,19 @@ index 8393dff..d6b4977 100644
 +	R_ReadLumps( surfaces, ARRAY_LEN( surfaces ) );
  	R_LoadSurfaces( &header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES] );
 +	R_FreeLumps();
-+	R_ReadLumps( rest, ARRAY_LEN( rest ) );
++	R_ReadLumps( nodes, ARRAY_LEN( nodes ) );
  	R_LoadMarksurfaces (&header->lumps[LUMP_LEAFSURFACES]);
  	R_LoadNodesAndLeafs (&header->lumps[LUMP_NODES], &header->lumps[LUMP_LEAFS]);
  	R_LoadSubmodels (&header->lumps[LUMP_MODELS]);
++	R_FreeLumps();
++	R_ReadLumps( rest, ARRAY_LEN( rest ) );
  	R_LoadVisibility( &header->lumps[LUMP_VISIBILITY] );
  	R_LoadEntities( &header->lumps[LUMP_ENTITIES] );
++	R_FreeLumps();
++	R_ReadLumps( grid, ARRAY_LEN( grid ) );
  	R_LoadLightGrid( &header->lumps[LUMP_LIGHTGRID] );
 +	R_FreeLumps();
++	R_ReadLumps( NULL, 0 );
  
  	s_worldData.dataSize = (byte *)ri.Hunk_Alloc(0, h_low) - startMarker;
  

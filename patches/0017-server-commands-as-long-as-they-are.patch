@@ -1,0 +1,198 @@
+Each client had 64 KB for 64 commands to it, which are 50 characters or so:
+0.5 MB of the zone with eight clients.
+
+diff --git a/code/server/server.h b/code/server/server.h
+index 9526d4a..b55c344 100644
+--- a/code/server/server.h
++++ b/code/server/server.h
+@@ -134,7 +134,7 @@ typedef struct client_s {
+ 	clientState_t	state;
+ 	char			userinfo[MAX_INFO_STRING];		// name, etc
+ 
+-	char			reliableCommands[MAX_RELIABLE_COMMANDS][MAX_STRING_CHARS];
++	char			*reliableCommands[MAX_RELIABLE_COMMANDS];	// see SV_ReliableCommand
+ 	int				reliableSequence;		// last added reliable message, not necessarily sent or acknowledged yet
+ 	int				reliableAcknowledge;	// last acknowledged reliable message
+ 	int				reliableSent;			// last sent reliable message, not necessarily acknowledged yet
+@@ -395,6 +395,8 @@ void SV_Heartbeat_f( void );
+ // sv_snapshot.c
+ //
+ void SV_AddServerCommand( client_t *client, const char *cmd );
++char *SV_ReliableCommand( client_t *client, int sequence );
++void SV_FreeReliableCommands( client_t *client );
+ void SV_UpdateServerCommandsToClient( client_t *client, msg_t *msg );
+ void SV_WriteFrameToClient (client_t *client, msg_t *msg);
+ void SV_SendMessageToClient( msg_t *msg, client_t *client );
+diff --git a/code/server/sv_bot.c b/code/server/sv_bot.c
+index 44d283d..2ad0ba3 100644
+--- a/code/server/sv_bot.c
++++ b/code/server/sv_bot.c
+@@ -586,11 +586,11 @@ int SV_BotGetConsoleMessage( int client, char *buf, int size )
+ 	cl->reliableAcknowledge++;
+ 	index = cl->reliableAcknowledge & ( MAX_RELIABLE_COMMANDS - 1 );
+ 
+-	if ( !cl->reliableCommands[index][0] ) {
++	if ( !SV_ReliableCommand( cl, index )[0] ) {
+ 		return qfalse;
+ 	}
+ 
+-	Q_strncpyz( buf, cl->reliableCommands[index], size );
++	Q_strncpyz( buf, SV_ReliableCommand( cl, index ), size );
+ 	return qtrue;
+ }
+ 
+diff --git a/code/server/sv_client.c b/code/server/sv_client.c
+index 85e5d03..1864810 100644
+--- a/code/server/sv_client.c
++++ b/code/server/sv_client.c
+@@ -536,6 +536,7 @@ gotnewcl:
+ 	// build a new connection
+ 	// accept the new client
+ 	// this is the only place a client_t is ever initialized
++	SV_FreeReliableCommands( newcl );
+ 	*newcl = temp;
+ 	clientNum = newcl - svs.clients;
+ 	ent = SV_GentityNum( clientNum );
+@@ -1714,7 +1715,7 @@ static void SV_UserMove( client_t *cl, msg_t *msg, qboolean delta ) {
+ 	// also use the message acknowledge
+ 	key ^= cl->messageAcknowledge;
+ 	// also use the last acknowledged server command in the key
+-	key ^= MSG_HashKey(cl->reliableCommands[ cl->reliableAcknowledge & (MAX_RELIABLE_COMMANDS-1) ], 32);
++	key ^= MSG_HashKey(SV_ReliableCommand( cl, cl->reliableAcknowledge ), 32);
+ 
+ 	Com_Memset( &nullcmd, 0, sizeof(nullcmd) );
+ 	oldcmd = &nullcmd;
+diff --git a/code/server/sv_init.c b/code/server/sv_init.c
+index ed7313e..0a69587 100644
+--- a/code/server/sv_init.c
++++ b/code/server/sv_init.c
+@@ -331,6 +331,11 @@ void SV_ChangeMaxClients( void ) {
+ 	}
+ 
+ 	// free old clients arrays
++	for ( i = 0 ; i < oldMaxClients ; i++ ) {
++		if ( svs.clients[i].state < CS_CONNECTED ) {
++			SV_FreeReliableCommands( &svs.clients[i] );
++		}
++	}
+ 	Z_Free( svs.clients );
+ 
+ 	// allocate new clients
+@@ -765,7 +770,10 @@ void SV_Shutdown( char *finalmsg ) {
+ 		int index;
+ 		
+ 		for(index = 0; index < sv_maxclients->integer; index++)
+-			SV_FreeClient(&svs.clients[index]);
++			{
++				SV_FreeClient(&svs.clients[index]);
++				SV_FreeReliableCommands(&svs.clients[index]);
++			}
+ 		
+ 		Z_Free(svs.clients);
+ 	}
+diff --git a/code/server/sv_main.c b/code/server/sv_main.c
+index b64998d..55b5915 100644
+--- a/code/server/sv_main.c
++++ b/code/server/sv_main.c
+@@ -100,6 +100,43 @@ static char	*SV_ExpandNewlines( char *in ) {
+ 	return string;
+ }
+ 
++/*
++======================
++SV_ReliableCommand
++
++The strings are in the zone, each with its own length: 64 times the greatest
++length for each client is 64 KB, for strings of 50 characters.
++======================
++*/
++char *SV_ReliableCommand( client_t *client, int sequence ) {
++	static char	none[4];
++	char		*cmd = client->reliableCommands[ sequence & ( MAX_RELIABLE_COMMANDS - 1 ) ];
++
++	return cmd ? cmd : none;
++}
++
++static void SV_SetReliableCommand( client_t *client, int index, const char *cmd ) {
++	char	*old = client->reliableCommands[ index ];
++	char	text[MAX_STRING_CHARS];
++
++	Q_strncpyz( text, cmd, sizeof( text ) );
++	client->reliableCommands[ index ] = CopyString( text );
++	if ( old ) {
++		Z_Free( old );
++	}
++}
++
++void SV_FreeReliableCommands( client_t *client ) {
++	int		i;
++
++	for ( i = 0; i < MAX_RELIABLE_COMMANDS; i++ ) {
++		if ( client->reliableCommands[i] ) {
++			Z_Free( client->reliableCommands[i] );
++			client->reliableCommands[i] = NULL;
++		}
++	}
++}
++
+ /*
+ ======================
+ SV_ReplacePendingServerCommands
+@@ -114,11 +151,11 @@ static int SV_ReplacePendingServerCommands( client_t *client, const char *cmd )
+ 	for ( i = client->reliableSent+1; i <= client->reliableSequence; i++ ) {
+ 		index = i & ( MAX_RELIABLE_COMMANDS - 1 );
+ 		//
+-		if ( !Q_strncmp(cmd, client->reliableCommands[ index ], strlen("cs")) ) {
++		if ( !Q_strncmp(cmd, SV_ReliableCommand( client, index ), strlen("cs")) ) {
+ 			sscanf(cmd, "cs %i", &csnum1);
+-			sscanf(client->reliableCommands[ index ], "cs %i", &csnum2);
++			sscanf(SV_ReliableCommand( client, index ), "cs %i", &csnum2);
+ 			if ( csnum1 == csnum2 ) {
+-				Q_strncpyz( client->reliableCommands[ index ], cmd, sizeof( client->reliableCommands[ index ] ) );
++				SV_SetReliableCommand( client, index, cmd );
+ 				/*
+ 				if ( client->netchan.remoteAddress.type != NA_BOT ) {
+ 					Com_Printf( "WARNING: client %i removed double pending config string %i: %s\n", client-svs.clients, csnum1, cmd );
+@@ -167,14 +204,14 @@ void SV_AddServerCommand( client_t *client, const char *cmd ) {
+ 
+ 		Com_Printf( "===== pending server commands =====\n" );
+ 		for ( i = client->reliableAcknowledge + 1 ; i <= client->reliableSequence ; i++ ) {
+-			Com_Printf( "cmd %5d: %s\n", i, client->reliableCommands[ i & (MAX_RELIABLE_COMMANDS-1) ] );
++			Com_Printf( "cmd %5d: %s\n", i, SV_ReliableCommand( client, i ) );
+ 		}
+ 		Com_Printf( "cmd %5d: %s\n", i, cmd );
+ 		SV_DropClient( client, "Server command overflow" );
+ 		return;
+ 	}
+ 	index = client->reliableSequence & ( MAX_RELIABLE_COMMANDS - 1 );
+-	Q_strncpyz( client->reliableCommands[ index ], cmd, sizeof( client->reliableCommands[ index ] ) );
++	SV_SetReliableCommand( client, index, cmd );
+ }
+ 
+ 
+diff --git a/code/server/sv_net_chan.c b/code/server/sv_net_chan.c
+index 6683263..ecff354 100644
+--- a/code/server/sv_net_chan.c
++++ b/code/server/sv_net_chan.c
+@@ -110,7 +110,7 @@ static void SV_Netchan_Decode( client_t *client, msg_t *msg ) {
+ 	msg->bit = sbit;
+ 	msg->readcount = srdc;
+ 
+-	string = (byte *)client->reliableCommands[ reliableAcknowledge & (MAX_RELIABLE_COMMANDS-1) ];
++	string = (byte *)SV_ReliableCommand( client, reliableAcknowledge );
+ 	index = 0;
+ 	//
+ 	key = client->challenge ^ serverId ^ messageAcknowledge;
+diff --git a/code/server/sv_snapshot.c b/code/server/sv_snapshot.c
+index ec76071..7cd15cc 100644
+--- a/code/server/sv_snapshot.c
++++ b/code/server/sv_snapshot.c
+@@ -222,7 +222,7 @@ void SV_UpdateServerCommandsToClient( client_t *client, msg_t *msg ) {
+ 	for ( i = client->reliableAcknowledge + 1 ; i <= client->reliableSequence ; i++ ) {
+ 		MSG_WriteByte( msg, svc_serverCommand );
+ 		MSG_WriteLong( msg, i );
+-		MSG_WriteString( msg, client->reliableCommands[ i & (MAX_RELIABLE_COMMANDS-1) ] );
++		MSG_WriteString( msg, SV_ReliableCommand( client, i ) );
+ 	}
+ 	client->reliableSent = client->reliableSequence;
+ }

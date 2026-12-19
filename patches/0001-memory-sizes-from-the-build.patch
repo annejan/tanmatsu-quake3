@@ -1,8 +1,8 @@
-The hunk's and the zone's size can be set by the build. Upstream's least is
+The hunk's and the zone's size can be set by the build, also 2.5 MB. Upstream's least is
 128 MB and 48 MB; the badge has 32 MB in all.
 
 diff --git a/code/qcommon/common.c b/code/qcommon/common.c
-index d97312c..d83c4e4 100644
+index d97312c..e7f976a 100644
 --- a/code/qcommon/common.c
 +++ b/code/qcommon/common.c
 @@ -37,9 +37,13 @@ int demo_protocols[] =
@@ -19,3 +19,21 @@ index d97312c..d83c4e4 100644
  #define DEF_COMHUNKMEGS_S	XSTRING(DEF_COMHUNKMEGS)
  #define DEF_COMZONEMEGS_S	XSTRING(DEF_COMZONEMEGS)
  
+@@ -1446,7 +1450,7 @@ void Com_InitZoneMemory( void ) {
+ 	if ( cv->integer < DEF_COMZONEMEGS ) {
+ 		s_zoneTotal = 1024 * 1024 * DEF_COMZONEMEGS;
+ 	} else {
+-		s_zoneTotal = cv->integer * 1024 * 1024;
++		s_zoneTotal = (int)( cv->value * 1024 ) * 1024;	// also 2.5
+ 	}
+ 
+ 	mainzone = calloc( s_zoneTotal, 1 );
+@@ -1575,7 +1579,7 @@ void Com_InitHunkMemory( void ) {
+ 		s_hunkTotal = 1024 * 1024 * nMinAlloc;
+ 	    Com_Printf(pMsg, nMinAlloc, s_hunkTotal / (1024 * 1024));
+ 	} else {
+-		s_hunkTotal = cv->integer * 1024 * 1024;
++		s_hunkTotal = (int)( cv->value * 1024 ) * 1024;
+ 	}
+ 
+ 	s_hunkData = calloc( s_hunkTotal + 31, 1 );

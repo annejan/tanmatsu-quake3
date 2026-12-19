@@ -2,7 +2,7 @@ A map's file is in memory twice while it loads. Files of
 512 KB and more, and what does not fit in the hunk, load in the heap.
 
 diff --git a/code/qcommon/common.c b/code/qcommon/common.c
-index d83c4e4..022e7d3 100644
+index e7f976a..64c1128 100644
 --- a/code/qcommon/common.c
 +++ b/code/qcommon/common.c
 @@ -1795,6 +1795,39 @@ Multiple files can be loaded in temporary memory.

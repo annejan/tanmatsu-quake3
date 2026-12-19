@@ -44,7 +44,7 @@ index 7f379dd..f06c4f8 100644
  int			CM_PointLeafnum( const vec3_t p );
  
 diff --git a/code/qcommon/common.c b/code/qcommon/common.c
-index 022e7d3..7b0facb 100644
+index 64c1128..9023de9 100644
 --- a/code/qcommon/common.c
 +++ b/code/qcommon/common.c
 @@ -1743,8 +1743,8 @@ void *Hunk_Alloc( int size, ha_pref preference ) {
