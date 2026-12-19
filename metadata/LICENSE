@@ -728,7 +728,7 @@ For more information, please refer to <http://unlicense.org/>
 
 
 ==============================================================================
-BSD-2-Clause
+LICENSE-BSD-2-Clause
 ==============================================================================
 
 Copyright (c) <year> <owner> 
@@ -743,7 +743,7 @@ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND 
 
 
 ==============================================================================
-IJG
+LICENSE-IJG
 ==============================================================================
 
 Independent JPEG Group License
@@ -787,7 +787,7 @@ We are required to state that
 
 
 ==============================================================================
-Zlib
+LICENSE-Zlib
 ==============================================================================
 
 zlib License

@@ -46,17 +46,10 @@ SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
 SPDX-License-Identifier = "CC0-1.0"
 
 [[annotations]]
-path = ["metadata/metadata.json", "metadata/LICENSE", ".github/**"]
+path = ["metadata/metadata.json", ".github/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
 SPDX-License-Identifier = "GPL-2.0-or-later"
-
-# The texts of the licences of libjpeg and zlib, for tools/mklicense.sh.
-[[annotations]]
-path = "tools/licences/**"
-precedence = "override"
-SPDX-FileCopyrightText = ["1991-1998 Thomas G. Lane", "1995-2024 Jean-loup Gailly and Mark Adler"]
-SPDX-License-Identifier = "CC0-1.0"
 
 # The icons are original art, drawn by tools/mkicon.py.
 [[annotations]]
