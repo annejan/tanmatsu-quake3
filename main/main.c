@@ -208,7 +208,7 @@ static void engine_task(void* arg) {
     static char line[1000];
     // The picture is always 400x240; tpk_display doubles it.
     strcpy(line, "+set r_mode -1 +set r_customwidth 400 +set r_customheight 240 +set r_fullscreen 1"
-                 " +set com_hunkMegs 12.25 +set com_zoneMegs 2.875 +set com_soundMegs 1 +set sv_pure 0 +set s_useOpenAL 0"
+                 " +set com_hunkMegs 11 +set com_zoneMegs 1.625 +set com_soundMegs 1 +set sv_pure 0 +set s_useOpenAL 0"
                  " +set r_stencilbits 0 +set r_smp 0 +set com_maxfps 60");
     if (!have_file(DATA_DIR "/baseq3/q3config.cfg")) {
         strcat(line, " +set r_picmip 1 +set r_texturebits 16 +set cg_shadows 1 +set r_dynamiclight 0"

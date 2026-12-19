@@ -1,0 +1,103 @@
+A map's textures come before its surfaces and models. With a full hunk these go
+to the heap: the renderer says how much is still to come, and the port's rule
+for smaller textures (Hunk_HeapNeed) counts it.
+
+diff --git a/code/client/cl_main.c b/code/client/cl_main.c
+index 82605a2..568d21c 100644
+--- a/code/client/cl_main.c
++++ b/code/client/cl_main.c
+@@ -3338,6 +3338,7 @@ void CL_InitRef( void ) {
+ 	ri.FS_Seek = FS_Seek;
+ 	ri.FS_ReadPart = FS_ReadPart;
+ 	ri.FS_Read = FS_Read;
++	ri.Hunk_Expect = Hunk_Expect;
+ 	ri.FS_FCloseFile = FS_FCloseFile;
+ 	ri.FS_FreeFile = FS_FreeFile;
+ 	ri.FS_WriteFile = FS_WriteFile;
+diff --git a/code/qcommon/common.c b/code/qcommon/common.c
+index 248df68..4988a5d 100644
+--- a/code/qcommon/common.c
++++ b/code/qcommon/common.c
+@@ -1707,6 +1707,24 @@ static void *Hunk_AllocPiece( int size ) {
+ 	return buf;
+ }
+ 
++// What the hunk will have in use when the map is complete, and how much of that
++// still has to come from the heap: textures leave room for it.
++static int	s_hunkExpected;
++
++static int Hunk_InUse( void ) {
++	return hunk_low.permanent + hunk_high.permanent + s_hunkPiecesBytes;
++}
++
++void Hunk_Expect( int bytes ) {
++	s_hunkExpected = Hunk_InUse() + bytes;
++}
++
++int Hunk_HeapNeed( void ) {
++	const int	have = MAX( Hunk_InUse(), s_hunkTotal );
++
++	return s_hunkExpected > have ? s_hunkExpected - have : 0;
++}
++
+ static void Hunk_FreePieces( hunkPiece_t *until, int used ) {
+ 	while ( s_hunkPieces && s_hunkPieces != until ) {
+ 		hunkPiece_t	*piece = s_hunkPieces;
+@@ -1787,6 +1805,7 @@ void Hunk_Clear( void ) {
+ 	hunk_temp = &hunk_high;
+ 	s_hunkPiecesMark = NULL;
+ 	Hunk_FreePieces( NULL, 0 );
++	s_hunkExpected = 0;
+ 
+ 	Com_Printf( "Hunk_Clear: reset the hunk ok\n" );
+ 	VM_Clear();
+@@ -1905,7 +1924,7 @@ When the files-in-use count reaches zero, all temp memory will be deleted
+ */
+ // Large files while they load: from the heap.
+ #define	HUNK_HEAP_MAGIC	0x89537894
+-#define	HUNK_HEAP_MOST	(1024*1024)	// the rest of the heap is for textures
++#define	HUNK_HEAP_MOST	(2*1024*1024)	// the rest of the heap is for textures
+ #define	HUNK_SPARE		(1024*1024)	// with less than this free in the hunk, use the heap
+ static void	*hunk_heapTemp[16];
+ int	hunk_heapTempBytes;
+diff --git a/code/qcommon/qcommon.h b/code/qcommon/qcommon.h
+index 0b3c13b..c09c68a 100644
+--- a/code/qcommon/qcommon.h
++++ b/code/qcommon/qcommon.h
+@@ -949,6 +949,8 @@ void Z_LogHeap( void );
+ 
+ void Hunk_Clear( void );
+ void Hunk_ClearToMark( void );
++void Hunk_Expect( int bytes );
++int Hunk_HeapNeed( void );
+ void Hunk_SetMark( void );
+ qboolean Hunk_CheckMark( void );
+ void Hunk_ClearTempMemory( void );
+diff --git a/code/renderercommon/tr_public.h b/code/renderercommon/tr_public.h
+index de0279d..53ad75d 100644
+--- a/code/renderercommon/tr_public.h
++++ b/code/renderercommon/tr_public.h
+@@ -160,6 +160,7 @@ typedef struct {
+ 	int		(*FS_Seek)( fileHandle_t f, long offset, int origin );
+ 	void	*(*FS_ReadPart)( fileHandle_t f, int len );
+ 	int		(*FS_Read)( void *buffer, int len, fileHandle_t f );
++	void	(*Hunk_Expect)( int bytes );
+ 	void	(*FS_FCloseFile)( fileHandle_t f );
+ 	char **	(*FS_ListFiles)( const char *name, const char *extension, int *numfilesfound );
+ 	void	(*FS_FreeFileList)( char **filelist );
+diff --git a/code/renderergl1/tr_bsp.c b/code/renderergl1/tr_bsp.c
+index c42435b..636a6bd 100644
+--- a/code/renderergl1/tr_bsp.c
++++ b/code/renderergl1/tr_bsp.c
+@@ -2092,6 +2092,11 @@ void RE_LoadWorldMap( const char *name ) {
+ 	R_LoadFogs( &header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES] );
+ 	R_FreeLumps();
+ 	R_ReadLumps( shaders, ARRAY_LEN( shaders ) );
++	// What comes after the textures: the map takes about what its lumps have,
++	// measured on 9 maps, and the models 2.1 MB.
++	ri.Hunk_Expect( header->lumps[LUMP_DRAWVERTS].filelen + header->lumps[LUMP_SURFACES].filelen
++		+ header->lumps[LUMP_DRAWINDEXES].filelen + header->lumps[LUMP_NODES].filelen + header->lumps[LUMP_LEAFS].filelen
++		+ header->lumps[LUMP_LEAFSURFACES].filelen + header->lumps[LUMP_LIGHTGRID].filelen + 2100 * 1024 );
+ 	R_LoadSurfaceShaders( &header->lumps[LUMP_SURFACES] );	// and their textures
+ 	R_ReadLumps( surfaces, ARRAY_LEN( surfaces ) );
+ 	R_LoadSurfaces( &header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES] );

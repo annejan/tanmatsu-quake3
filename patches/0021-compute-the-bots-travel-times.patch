@@ -1,0 +1,205 @@
+The bots kept a table of the travel time between each way into an area and each
+way out of it: up to 3.4 MB (q3ctf2), in one piece of the zone. It is a distance
+between two points that the search reads anyway.
+
+diff --git a/code/botlib/be_aas_def.h b/code/botlib/be_aas_def.h
+index dee60f0..de30d71 100644
+--- a/code/botlib/be_aas_def.h
++++ b/code/botlib/be_aas_def.h
+@@ -146,7 +146,7 @@ typedef struct aas_routingupdate_s
+ 	int areanum;								//area number of the update
+ 	vec3_t start;								//start point the area was entered
+ 	unsigned short int tmptraveltime;			//temporary travel time
+-	unsigned short int *areatraveltimes;		//travel times within the area
++	qboolean first;								//the goal area: no travel time within it
+ 	qboolean inlist;							//true if the update is in the list
+ 	struct aas_routingupdate_s *next;
+ 	struct aas_routingupdate_s *prev;
+@@ -250,8 +250,6 @@ typedef struct aas_s
+ 	int frameroutingupdates;
+ 	//reversed reachability links
+ 	aas_reversedreachability_t *reversedreachability;
+-	//travel times within the areas
+-	unsigned short ***areatraveltimes;
+ 	//array of size numclusters with cluster cache
+ 	aas_routingcache_t ***clusterareacache;
+ 	aas_routingcache_t **portalcache;
+diff --git a/code/botlib/be_aas_route.c b/code/botlib/be_aas_route.c
+index 7bdc9f2..f97d35d 100644
+--- a/code/botlib/be_aas_route.c
++++ b/code/botlib/be_aas_route.c
+@@ -496,78 +496,9 @@ unsigned short int AAS_AreaTravelTime(int areanum, vec3_t start, vec3_t end)
+ // Returns:				-
+ // Changes Globals:		-
+ //===========================================================================
+-void AAS_CalculateAreaTravelTimes(void)
+-{
+-	int i, l, n, size;
+-	char *ptr;
+-	vec3_t end;
+-	aas_reversedreachability_t *revreach;
+-	aas_reversedlink_t *revlink;
+-	aas_reachability_t *reach;
+-	aas_areasettings_t *settings;
+-#ifdef DEBUG
+-	int starttime;
+-
+-	starttime = Sys_MilliSeconds();
+-#endif
+-	//if there are still area travel times, free the memory
+-	if (aasworld.areatraveltimes) FreeMemory(aasworld.areatraveltimes);
+-	//get the total size of all the area travel times
+-	size = aasworld.numareas * sizeof(unsigned short **);
+-	for (i = 0; i < aasworld.numareas; i++)
+-	{
+-		revreach = &aasworld.reversedreachability[i];
+-		//settings of the area
+-		settings = &aasworld.areasettings[i];
+-		//
+-		size += settings->numreachableareas * sizeof(unsigned short *);
+-		//
+-		size += settings->numreachableareas *
+-			PAD(revreach->numlinks, sizeof(long)) * sizeof(unsigned short);
+-	} //end for
+-	//allocate memory for the area travel times
+-	ptr = (char *) GetClearedMemory(size);
+-	aasworld.areatraveltimes = (unsigned short ***) ptr;
+-	ptr += aasworld.numareas * sizeof(unsigned short **);
+-	//calcluate the travel times for all the areas
+-	for (i = 0; i < aasworld.numareas; i++)
+-	{
+-		//reversed reachabilities of this area
+-		revreach = &aasworld.reversedreachability[i];
+-		//settings of the area
+-		settings = &aasworld.areasettings[i];
+-		//
+-		aasworld.areatraveltimes[i] = (unsigned short **) ptr;
+-		ptr += settings->numreachableareas * sizeof(unsigned short *);
+-		//
+-		for (l = 0; l < settings->numreachableareas; l++)
+-		{
+-			aasworld.areatraveltimes[i][l] = (unsigned short *) ptr;
+-			ptr += PAD(revreach->numlinks, sizeof(long)) * sizeof(unsigned short);
+-			//reachability link
+-			reach = &aasworld.reachability[settings->firstreachablearea + l];
+-			//
+-			for (n = 0, revlink = revreach->first; revlink; revlink = revlink->next, n++)
+-			{
+-				VectorCopy(aasworld.reachability[revlink->linknum].end, end);
+-				//
+-				aasworld.areatraveltimes[i][l][n] = AAS_AreaTravelTime(i, end, reach->start);
+-			} //end for
+-		} //end for
+-	} //end for
+-#ifdef DEBUG
+-	botimport.Print(PRT_MESSAGE, "area travel times %d msec\n", Sys_MilliSeconds() - starttime);
+-#endif
+-} //end of the function AAS_CalculateAreaTravelTimes
+-//===========================================================================
+-//
+-// Parameter:			-
+-// Returns:				-
+-// Changes Globals:		-
+-//===========================================================================
+ int AAS_PortalMaxTravelTime(int portalnum)
+ {
+-	int l, n, t, maxt;
++	int l, t, maxt;
+ 	aas_portal_t *portal;
+ 	aas_reversedreachability_t *revreach;
+ 	aas_reversedlink_t *revlink;
+@@ -582,9 +513,10 @@ int AAS_PortalMaxTravelTime(int portalnum)
+ 	maxt = 0;
+ 	for (l = 0; l < settings->numreachableareas; l++)
+ 	{
+-		for (n = 0, revlink = revreach->first; revlink; revlink = revlink->next, n++)
++		for (revlink = revreach->first; revlink; revlink = revlink->next)
+ 		{
+-			t = aasworld.areatraveltimes[portal->areanum][l][n];
++			t = AAS_AreaTravelTime(portal->areanum, aasworld.reachability[revlink->linknum].end,
++						aasworld.reachability[settings->firstreachablearea + l].start);
+ 			if (t > maxt)
+ 			{
+ 				maxt = t;
+@@ -1230,7 +1162,6 @@ void AAS_InitRouting(void)
+ 	//initialize portal cache
+ 	AAS_InitPortalCache();
+ 	//initialize the area travel times
+-	AAS_CalculateAreaTravelTimes();
+ 	//calculate the maximum travel times through portals
+ 	AAS_InitPortalMaxTravelTimes();
+ 	//get the areas reachabilities go through
+@@ -1259,8 +1190,6 @@ void AAS_FreeRoutingCaches(void)
+ 	// free all the existing portal cache
+ 	AAS_FreeAllPortalCache();
+ 	// free cached travel times within areas
+-	if (aasworld.areatraveltimes) FreeMemory(aasworld.areatraveltimes);
+-	aasworld.areatraveltimes = NULL;
+ 	// free cached maximum travel time through cluster portals
+ 	if (aasworld.portalmaxtraveltimes) FreeMemory(aasworld.portalmaxtraveltimes);
+ 	aasworld.portalmaxtraveltimes = NULL;
+@@ -1291,9 +1220,9 @@ void AAS_FreeRoutingCaches(void)
+ //===========================================================================
+ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
+ {
+-	int i, nextareanum, cluster, badtravelflags, clusterareanum, linknum;
++	int nextareanum, cluster, badtravelflags, clusterareanum, linknum;
+ 	int numreachabilityareas;
+-	unsigned short int t, startareatraveltimes[128]; //NOTE: not more than 128 reachabilities per area allowed
++	unsigned short int t;
+ 	aas_routingupdate_t *updateliststart, *updatelistend, *curupdate, *nextupdate;
+ 	aas_reachability_t *reach;
+ 	aas_reversedreachability_t *revreach;
+@@ -1314,12 +1243,10 @@ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
+ 	clusterareanum = AAS_ClusterAreaNum(areacache->cluster, areacache->areanum);
+ 	if (clusterareanum >= numreachabilityareas) return;
+ 	//
+-	Com_Memset(startareatraveltimes, 0, sizeof(startareatraveltimes));
+-	//
+ 	curupdate = &aasworld.areaupdate[clusterareanum];
+ 	curupdate->areanum = areacache->areanum;
+ 	//VectorCopy(areacache->origin, curupdate->start);
+-	curupdate->areatraveltimes = startareatraveltimes;
++	curupdate->first = qtrue;
+ 	curupdate->tmptraveltime = areacache->starttraveltime;
+ 	//
+ 	areacache->traveltimes[clusterareanum] = areacache->starttraveltime;
+@@ -1341,7 +1268,7 @@ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
+ 		//check all reversed reachability links
+ 		revreach = &aasworld.reversedreachability[curupdate->areanum];
+ 		//
+-		for (i = 0, revlink = revreach->first; revlink; revlink = revlink->next, i++)
++		for (revlink = revreach->first; revlink; revlink = revlink->next)
+ 		{
+ 			linknum = revlink->linknum;
+ 			reach = &aasworld.reachability[linknum];
+@@ -1363,8 +1290,7 @@ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
+ 			//time already travelled plus the traveltime through
+ 			//the current area plus the travel time from the reachability
+ 			t = curupdate->tmptraveltime +
+-						//AAS_AreaTravelTime(curupdate->areanum, curupdate->start, reach->end) +
+-						curupdate->areatraveltimes[i] +
++						(curupdate->first ? 0 : AAS_AreaTravelTime(curupdate->areanum, curupdate->start, reach->end)) +
+ 							reach->traveltime;
+ 			//
+ 			if (!areacache->traveltimes[clusterareanum] ||
+@@ -1375,9 +1301,8 @@ void AAS_UpdateAreaRoutingCache(aas_routingcache_t *areacache)
+ 				nextupdate = &aasworld.areaupdate[clusterareanum];
+ 				nextupdate->areanum = nextareanum;
+ 				nextupdate->tmptraveltime = t;
+-				//VectorCopy(reach->start, nextupdate->start);
+-				nextupdate->areatraveltimes = aasworld.areatraveltimes[nextareanum][linknum -
+-													aasworld.areasettings[nextareanum].firstreachablearea];
++				VectorCopy(reach->start, nextupdate->start);
++				nextupdate->first = qfalse;
+ 				if (!nextupdate->inlist)
+ 				{
+ 					// we add the update to the end of the list
+@@ -2115,7 +2040,6 @@ int AAS_NearestHideArea(int srcnum, vec3_t origin, int areanum, int enemynum, ve
+ 	curupdate = &aasworld.areaupdate[areanum];
+ 	curupdate->areanum = areanum;
+ 	VectorCopy(origin, curupdate->start);
+-	curupdate->areatraveltimes = aasworld.areatraveltimes[areanum][0];
+ 	curupdate->tmptraveltime = 0;
+ 	//put the area to start with in the current read list
+ 	curupdate->next = NULL;

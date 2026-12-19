@@ -1,0 +1,186 @@
+Few maps need more than the others (q3dm11 the hunk, q3ctf2 the zone), and one
+size of each does not fit all. A full zone takes regions of the heap, at most
+1 MB, a full hunk pieces of it, at most 5 MB, until it is cleared.
+
+diff --git a/code/qcommon/common.c b/code/qcommon/common.c
+index 03c753c..248df68 100644
+--- a/code/qcommon/common.c
++++ b/code/qcommon/common.c
+@@ -805,6 +805,51 @@ static memzone_t	*smallzone;
+ 
+ static void Z_CheckHeap( void );
+ 
++// With the main zone full, regions of the heap join its list. A block in use,
++// with the region's size as its id, is before each of them: nothing merges
++// across it. A region goes back when all of it is free.
++#define	ZONE_REGION			(128*1024)
++#define	ZONE_REGIONS_MOST	(1024*1024)
++#define	TAG_REGION			100
++static int	s_zoneRegions;
++
++static memblock_t *Z_AddRegion( memzone_t *zone, int size ) {
++	memblock_t	*region, *block;
++
++	size = MAX( size, ZONE_REGION );
++	if ( zone != mainzone || s_zoneRegions + size > ZONE_REGIONS_MOST
++		|| !( region = malloc( size + sizeof( *region ) ) ) ) {
++		return NULL;
++	}
++	block = region + 1;
++	region->tag = TAG_REGION;
++	region->size = sizeof( *region );
++	region->id = size;
++	region->prev = zone->blocklist.prev;
++	region->prev->next = region;
++	region->next = block;
++	block->tag = 0;
++	block->size = size;
++	block->id = ZONEID;
++	block->prev = region;
++	block->next = &zone->blocklist;
++	zone->blocklist.prev = block;
++	zone->size += size;
++	s_zoneRegions += size;
++	return block;
++}
++
++static void Z_RemoveRegion( memzone_t *zone, memblock_t *block ) {
++	memblock_t	*region = block->prev;
++
++	region->prev->next = block->next;
++	block->next->prev = region->prev;
++	zone->rover = region->prev;
++	zone->size -= block->size;
++	s_zoneRegions -= block->size;
++	free( region );
++}
++
+ /*
+ ========================
+ Z_ClearZone
+@@ -913,6 +958,10 @@ void Z_Free( void *ptr ) {
+ 		block->next = other->next;
+ 		block->next->prev = block;
+ 	}
++
++	if ( block->prev->tag == TAG_REGION && block->prev->id == block->size ) {
++		Z_RemoveRegion( zone, block );
++	}
+ }
+ 
+ 
+@@ -986,6 +1035,10 @@ void *Z_TagMalloc( int size, int tag ) {
+ 	do {
+ 		if (rover == start)	{
+ 			// scaned all the way around the list
++			base = Z_AddRegion( zone, size );
++			if ( base ) {
++				break;
++			}
+ #ifdef ZONE_DEBUG
+ 			Z_LogHeap();
+ 
+@@ -1087,7 +1140,7 @@ static void Z_CheckHeap( void ) {
+ 		if (block->next == &mainzone->blocklist) {
+ 			break;			// all blocks have been hit
+ 		}
+-		if ( (byte *)block + block->size != (byte *)block->next)
++		if ( block->next->tag != TAG_REGION && (byte *)block + block->size != (byte *)block->next)
+ 			Com_Error( ERR_FATAL, "Z_CheckHeap: block size does not touch the next block" );
+ 		if ( block->next->prev != block) {
+ 			Com_Error( ERR_FATAL, "Z_CheckHeap: next block doesn't have proper back link" );
+@@ -1314,7 +1367,7 @@ void Com_Meminfo_f( void ) {
+ 		if (block->next == &mainzone->blocklist) {
+ 			break;			// all blocks have been hit	
+ 		}
+-		if ( (byte *)block + block->size != (byte *)block->next) {
++		if ( block->next->tag != TAG_REGION && (byte *)block + block->size != (byte *)block->next) {
+ 			Com_Printf ("ERROR: block size does not touch the next block\n");
+ 		}
+ 		if ( block->next->prev != block) {
+@@ -1621,9 +1674,57 @@ Hunk_SetMark
+ The server calls this after the level and game VM have been loaded
+ ===================
+ */
++// With the hunk full, it goes on in pieces of the heap, until it is cleared.
++#define	HUNK_PIECE			(64*1024)
++#define	HUNK_PIECES_MOST	(5*1024*1024)
++typedef struct hunkPiece_s {
++	struct hunkPiece_s	*next;
++	int					size, used;
++} hunkPiece_t;
++static hunkPiece_t	*s_hunkPieces, *s_hunkPiecesMark;
++static int			s_hunkPiecesUsedMark;
++int					s_hunkPiecesBytes;
++
++static void *Hunk_AllocPiece( int size ) {
++	hunkPiece_t	*piece = s_hunkPieces;
++	void		*buf;
++
++	if ( !piece || piece->used + size > piece->size ) {
++		const int	bytes = MAX( size, HUNK_PIECE - (int)sizeof( *piece ) );
++
++		if ( s_hunkPiecesBytes + bytes > HUNK_PIECES_MOST || !( piece = malloc( sizeof( *piece ) + 4 + bytes ) ) ) {
++			return NULL;
++		}
++		piece->next = s_hunkPieces;
++		piece->size = bytes;
++		piece->used = 0;
++		s_hunkPieces = piece;
++		s_hunkPiecesBytes += bytes;
++	}
++	buf = (void *)PADP( (byte *)( piece + 1 ) + piece->used, 8 );
++	piece->used += size;
++	Com_Memset( buf, 0, size );
++	return buf;
++}
++
++static void Hunk_FreePieces( hunkPiece_t *until, int used ) {
++	while ( s_hunkPieces && s_hunkPieces != until ) {
++		hunkPiece_t	*piece = s_hunkPieces;
++
++		s_hunkPieces = piece->next;
++		s_hunkPiecesBytes -= piece->size;
++		free( piece );
++	}
++	if ( s_hunkPieces ) {
++		s_hunkPieces->used = used;
++	}
++}
++
+ void Hunk_SetMark( void ) {
+ 	hunk_low.mark = hunk_low.permanent;
+ 	hunk_high.mark = hunk_high.permanent;
++	s_hunkPiecesMark = s_hunkPieces;
++	s_hunkPiecesUsedMark = s_hunkPieces ? s_hunkPieces->used : 0;
+ }
+ 
+ /*
+@@ -1636,6 +1737,7 @@ The client calls this before starting a vid_restart or snd_restart
+ void Hunk_ClearToMark( void ) {
+ 	hunk_low.permanent = hunk_low.temp = hunk_low.mark;
+ 	hunk_high.permanent = hunk_high.temp = hunk_high.mark;
++	Hunk_FreePieces( s_hunkPiecesMark, s_hunkPiecesUsedMark );
+ }
+ 
+ /*
+@@ -1683,6 +1785,8 @@ void Hunk_Clear( void ) {
+ 
+ 	hunk_permanent = &hunk_low;
+ 	hunk_temp = &hunk_high;
++	s_hunkPiecesMark = NULL;
++	Hunk_FreePieces( NULL, 0 );
+ 
+ 	Com_Printf( "Hunk_Clear: reset the hunk ok\n" );
+ 	VM_Clear();
+@@ -1747,6 +1851,10 @@ void *Hunk_Alloc( int size, ha_pref preference ) {
+ 	size = (size+7)&~7;
+ 
+ 	if ( hunk_low.temp + hunk_high.temp + size > s_hunkTotal ) {
++		buf = Hunk_AllocPiece( size );
++		if ( buf ) {
++			return buf;
++		}
+ #ifdef HUNK_DEBUG
+ 		Hunk_Log();
+ 		Hunk_SmallLog();

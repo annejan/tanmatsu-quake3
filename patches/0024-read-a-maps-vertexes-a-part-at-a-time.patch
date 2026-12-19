@@ -1,0 +1,152 @@
+All vertexes of a map were in memory while its surfaces were made from them, 2.4
+MB in the largest. They come in the order of the surfaces: a window of 1024 does.
+
+diff --git a/code/client/cl_main.c b/code/client/cl_main.c
+index 0e2f797..82605a2 100644
+--- a/code/client/cl_main.c
++++ b/code/client/cl_main.c
+@@ -3337,6 +3337,7 @@ void CL_InitRef( void ) {
+ 	ri.FS_FOpenFileRead = FS_FOpenFileRead;
+ 	ri.FS_Seek = FS_Seek;
+ 	ri.FS_ReadPart = FS_ReadPart;
++	ri.FS_Read = FS_Read;
+ 	ri.FS_FCloseFile = FS_FCloseFile;
+ 	ri.FS_FreeFile = FS_FreeFile;
+ 	ri.FS_WriteFile = FS_WriteFile;
+diff --git a/code/renderercommon/tr_public.h b/code/renderercommon/tr_public.h
+index 6a6d6cc..de0279d 100644
+--- a/code/renderercommon/tr_public.h
++++ b/code/renderercommon/tr_public.h
+@@ -159,6 +159,7 @@ typedef struct {
+ 	long	(*FS_FOpenFileRead)( const char *qpath, fileHandle_t *file, qboolean uniqueFILE );
+ 	int		(*FS_Seek)( fileHandle_t f, long offset, int origin );
+ 	void	*(*FS_ReadPart)( fileHandle_t f, int len );
++	int		(*FS_Read)( void *buffer, int len, fileHandle_t f );
+ 	void	(*FS_FCloseFile)( fileHandle_t f );
+ 	char **	(*FS_ListFiles)( const char *name, const char *extension, int *numfilesfound );
+ 	void	(*FS_FreeFileList)( char **filelist );
+diff --git a/code/renderergl1/tr_bsp.c b/code/renderergl1/tr_bsp.c
+index 82205f8..c42435b 100644
+--- a/code/renderergl1/tr_bsp.c
++++ b/code/renderergl1/tr_bsp.c
+@@ -1299,6 +1299,54 @@ static void R_LoadSurfaceShaders( lump_t *surfs ) {
+ 	}
+ }
+ 
++// The vertexes of a map, 2.4 MB in the largest, come in the order of the
++// surfaces: they are read a part at a time.
++static fileHandle_t	vertsFile;
++static drawVert_t	*vertsPart;
++static int			vertsSize;				// of the part
++static int			vertsFirst, vertsHave;	// what it has
++static int			vertsLeft;				// in the file
++
++static void R_OpenVerts( const lump_t *l, int most ) {
++	vertsSize = most > 1024 ? most : 1024;
++	vertsPart = ri.Malloc( vertsSize * sizeof( *vertsPart ) );
++	vertsFirst = vertsHave = 0;
++	vertsLeft = l->filelen / sizeof( *vertsPart );
++	ri.FS_FOpenFileRead( s_worldData.name, &vertsFile, qtrue );
++	if ( !vertsFile ) {
++		ri.Error( ERR_DROP, "RE_LoadWorldMap: %s not found", s_worldData.name );
++	}
++	ri.FS_Seek( vertsFile, l->fileofs, FS_SEEK_SET );
++}
++
++static void R_CloseVerts( void ) {
++	ri.FS_FCloseFile( vertsFile );
++	ri.Free( vertsPart );
++	vertsPart = NULL;
++}
++
++// The vertexes from first on, count of them.
++static drawVert_t *R_Verts( int first, int count ) {
++	if ( first < vertsFirst || count < 0 || count > vertsSize ) {
++		ri.Error( ERR_DROP, "R_Verts: the surfaces of %s are not in order", s_worldData.name );
++	}
++	while ( first + count > vertsFirst + vertsHave ) {
++		const int	skip = first - vertsFirst < vertsHave ? first - vertsFirst : vertsHave;
++		int			n;
++
++		memmove( vertsPart, vertsPart + skip, ( vertsHave - skip ) * sizeof( *vertsPart ) );
++		vertsFirst += skip;
++		vertsHave -= skip;
++		n = vertsSize - vertsHave < vertsLeft ? vertsSize - vertsHave : vertsLeft;
++		if ( n <= 0 || ri.FS_Read( vertsPart + vertsHave, n * sizeof( *vertsPart ), vertsFile ) != n * (int)sizeof( *vertsPart ) ) {
++			ri.Error( ERR_DROP, "R_Verts: no vertex %d in %s", first + count - 1, s_worldData.name );
++		}
++		vertsHave += n;
++		vertsLeft -= n;
++	}
++	return vertsPart + first - vertsFirst;
++}
++
+ /*
+ ===============
+ R_LoadSurfaces
+@@ -1311,7 +1359,7 @@ static	void R_LoadSurfaces( lump_t *surfs, lump_t *verts, lump_t *indexLump ) {
+ 	int			*indexes;
+ 	int			count;
+ 	int			numFaces, numMeshes, numTriSurfs, numFlares;
+-	int			i;
++	int			i, n, first, most;
+ 
+ 	numFaces = 0;
+ 	numMeshes = 0;
+@@ -1323,9 +1371,13 @@ static	void R_LoadSurfaces( lump_t *surfs, lump_t *verts, lump_t *indexLump ) {
+ 		ri.Error (ERR_DROP, "LoadMap: funny lump size in %s",s_worldData.name);
+ 	count = surfs->filelen / sizeof(*in);
+ 
+-	dv = (void *)(R_LumpData( verts ));
+ 	if (verts->filelen % sizeof(*dv))
+ 		ri.Error (ERR_DROP, "LoadMap: funny lump size in %s",s_worldData.name);
++	for ( i = most = 0 ; i < count ; i++ ) {
++		n = LittleLong( in[i].numVerts );
++		most = n > most ? n : most;
++	}
++	R_OpenVerts( verts, most );
+ 
+ 	indexes = (void *)(R_LumpData( indexLump ));
+ 	if ( indexLump->filelen % sizeof(*indexes))
+@@ -1337,6 +1389,15 @@ static	void R_LoadSurfaces( lump_t *surfs, lump_t *verts, lump_t *indexLump ) {
+ 	s_worldData.numsurfaces = count;
+ 
+ 	for ( i = 0 ; i < count ; i++, in++, out++ ) {
++		dv = NULL;
++		n = LittleLong( in->numVerts );
++		if ( LittleLong( in->surfaceType ) == MST_PATCH && n < LittleLong( in->patchWidth ) * LittleLong( in->patchHeight ) ) {
++			ri.Error( ERR_DROP, "LoadMap: a curve without its vertexes in %s", s_worldData.name );
++		}
++		if ( n > 0 ) {
++			first = LittleLong( in->firstVert );
++			dv = R_Verts( first, n ) - first;
++		}
+ 		switch ( LittleLong( in->surfaceType ) ) {
+ 		case MST_PATCH:
+ 			ParseMesh ( in, dv, out );
+@@ -1358,6 +1419,7 @@ static	void R_LoadSurfaces( lump_t *surfs, lump_t *verts, lump_t *indexLump ) {
+ 			ri.Error( ERR_DROP, "Bad surfaceType" );
+ 		}
+ 	}
++	R_CloseVerts();
+ 
+ #ifdef PATCH_STITCHING
+ 	R_GroupGrids();
+@@ -1968,7 +2030,7 @@ void RE_LoadWorldMap( const char *name ) {
+ 	byte		*startMarker;
+ 	static const int	first[] = { LUMP_SHADERS, LUMP_PLANES, LUMP_BRUSHES, LUMP_BRUSHSIDES, LUMP_LIGHTMAPS, LUMP_FOGS };
+ 	static const int	shaders[] = { LUMP_SURFACES };
+-	static const int	surfaces[] = { LUMP_DRAWVERTS, LUMP_DRAWINDEXES };
++	static const int	surfaces[] = { LUMP_DRAWINDEXES };
+ 	static const int	nodes[] = { LUMP_LEAFSURFACES, LUMP_NODES, LUMP_LEAFS, LUMP_MODELS };
+ 	static const int	rest[] = { LUMP_VISIBILITY, LUMP_ENTITIES };
+ 	static const int	grid[] = { LUMP_LIGHTGRID };
+@@ -2030,7 +2092,7 @@ void RE_LoadWorldMap( const char *name ) {
+ 	R_LoadFogs( &header->lumps[LUMP_FOGS], &header->lumps[LUMP_BRUSHES], &header->lumps[LUMP_BRUSHSIDES] );
+ 	R_FreeLumps();
+ 	R_ReadLumps( shaders, ARRAY_LEN( shaders ) );
+-	R_LoadSurfaceShaders( &header->lumps[LUMP_SURFACES] );	// and their textures, before the largest lump comes
++	R_LoadSurfaceShaders( &header->lumps[LUMP_SURFACES] );	// and their textures
+ 	R_ReadLumps( surfaces, ARRAY_LEN( surfaces ) );
+ 	R_LoadSurfaces( &header->lumps[LUMP_SURFACES], &header->lumps[LUMP_DRAWVERTS], &header->lumps[LUMP_DRAWINDEXES] );
+ 	R_FreeLumps();

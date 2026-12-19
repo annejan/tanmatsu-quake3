@@ -5,8 +5,8 @@
 # renderer, which draws through components/softgl. The base game's code is in
 # components/q3_cgame, q3_qagame and q3_ui.
 # The hunk holds a map, its models and the renderer's lists; the zone the rest.
-set(Q3_HUNK_MEGS 12)
-set(Q3_ZONE_MEGS 2)
+set(Q3_HUNK_MEGS 11)
+set(Q3_ZONE_MEGS 1)
 set(requires badge-bsp esp_timer esp_hw_support esp_mm freertos fatfs sdmmc softgl q3_cgame q3_qagame q3_ui
     tpk_audio tpk_badge_hid tpk_sdlog tpk_crashlog tpk_profiler)
 if(CMAKE_BUILD_EARLY_EXPANSION)

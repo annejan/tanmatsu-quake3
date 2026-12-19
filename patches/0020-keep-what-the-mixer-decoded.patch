@@ -1,5 +1,5 @@
 The mixer paints the same 0.15 seconds in each frame, and decoded them again
-each time. It now keeps the samples of the last 16 sounds (148 KB) and decodes
+each time. It now keeps the samples of up to 24 sounds (200 KB) and decodes
 only the new ones.
 
 diff --git a/code/client/snd_local.h b/code/client/snd_local.h
@@ -28,10 +28,10 @@ index bc5ad91..0c9d56f 100644
  	data = S_CodecLoad(sfx->soundName, &info);
  	if(!data)
 diff --git a/code/client/snd_mix.c b/code/client/snd_mix.c
-index 166aaa1..4941960 100644
+index 166aaa1..a9a0273 100644
 --- a/code/client/snd_mix.c
 +++ b/code/client/snd_mix.c
-@@ -402,34 +402,93 @@ void S_PaintChannelFromWavelet( channel_t *ch, sfx_t *sc, int count, int sampleO
+@@ -402,34 +402,98 @@ void S_PaintChannelFromWavelet( channel_t *ch, sfx_t *sc, int count, int sampleO
  	}
  }
  
@@ -40,21 +40,22 @@ index 166aaa1..4941960 100644
 +S_DecodedSamples
 +
 +The mixer paints the same 0.15 seconds again in each frame, with what is new.
-+This keeps what it decoded for the last sounds, so that only the new part is
-+decoded. Gives count samples (at most PAINTBUFFER_SIZE) of a sound from offset.
++This keeps what it decoded, so that only the new part is decoded. With more
++sounds than places, those of the last frame keep theirs: a busy fight has over
++20, and taking the oldest place would leave each sound without its own.
++Gives count samples (at most PAINTBUFFER_SIZE) of a sound from offset.
 +====================
 +*/
-+#define	DECODED_SOUNDS		16
-+#define	DECODED_SIZE		(PAINTBUFFER_SIZE + 512)
++#define	DECODED_SOUNDS		24
 +
 +typedef struct {
 +	const sfx_t		*sfx;
 +	int				from, to;		// the samples that data has
-+	unsigned int	used;
-+	short			data[DECODED_SIZE];
++	int				used;			// the number of the frame
++	short			data[PAINTBUFFER_SIZE];
 +} decodedSound_t;
 +
-+static decodedSound_t	s_decoded[DECODED_SOUNDS];
++static decodedSound_t	s_decoded[DECODED_SOUNDS + 1];	// and one for a sound without a place
 +
 +void S_ForgetDecoded( const sfx_t *sfx ) {
 +	int	i;
@@ -67,11 +68,15 @@ index 166aaa1..4941960 100644
 +}
 +
 +static const short *S_DecodedSamples( const sfx_t *sfx, int offset, int count ) {
-+	static unsigned int	uses;
++	static int			frame, painted;
 +	decodedSound_t		*d = NULL, *oldest = s_decoded;
 +	const sndBuffer		*chunk;
 +	int					i, n, at;
 +
++	if ( painted != s_paintedtime ) {
++		painted = s_paintedtime;
++		frame++;
++	}
 +	for ( i = 0 ; i < DECODED_SOUNDS ; i++ ) {
 +		if ( s_decoded[i].sfx == sfx && s_decoded[i].from <= offset && offset <= s_decoded[i].to ) {
 +			d = &s_decoded[i];
@@ -82,12 +87,12 @@ index 166aaa1..4941960 100644
 +		}
 +	}
 +	if ( !d ) {
-+		d = oldest;
++		d = oldest->used < frame - 1 || !oldest->used ? oldest : &s_decoded[DECODED_SOUNDS];
 +		d->sfx = sfx;
 +		d->from = d->to = offset;
 +	}
-+	d->used = ++uses;
-+	if ( offset + count - d->from > DECODED_SIZE ) {
++	d->used = frame;
++	if ( offset + count - d->from > PAINTBUFFER_SIZE ) {
 +		memmove( d->data, d->data + offset - d->from, ( d->to - offset ) * sizeof( short ) );
 +		d->from = offset;
 +	}
