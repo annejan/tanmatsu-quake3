@@ -12,6 +12,7 @@
 #include <math.h>
 #include <string.h>
 #include "softgl_int.h"
+#include "raster_vec.h"
 
 #define INLINE static inline __attribute__((always_inline))
 #define SEG 16
@@ -153,6 +154,43 @@ INLINE void pairs(uint16_t* restrict c, int n, const level_t* l, const piece_t* 
     }
     if (n & 1) PIXEL(u0, v0, c[0]);
 #undef PIXEL
+}
+
+// The same for five pixels and more, by the vector unit, for any mask. k: the
+// constants of BL_ADD and BL_ALPHA, whose triangles have one colour.
+INLINE void eights(uint16_t* restrict c, int n, uint32_t mask, const level_t* l, const piece_t* p, const uint16_t* k, const int BLEND) {
+    const uint16_t* const texels = l->texels;
+    const uint32_t vmask = l->vmask;
+    const int      us = l->ushift, vs = l->vshift;
+    uint32_t       u0 = p->u + p->ou, v0 = p->v + p->ov, u1 = p->u + p->du + (p->ou ^ p->xu), v1 = p->v + p->dv + (p->ov ^ p->xv);
+    const uint32_t du = p->du * 2, dv = p->dv * 2;
+    uint16_t t[SEG] __attribute__((aligned(16))), o[SEG] __attribute__((aligned(16)));
+    for (uint16_t *at = t, *const end = t + n; at < end; at += 2) {  // one more when n is odd
+        const uint32_t a = texels[(v0 >> vs & vmask) | u0 >> us], b = texels[(v1 >> vs & vmask) | u1 >> us];
+        at[0] = (uint16_t)a, at[1] = (uint16_t)b;
+        u0 += du, v0 += dv, u1 += du, v1 += dv;
+    }
+    if (BLEND == BL_ADD) {
+        vec_add(o, t, c, k, n > 8);
+    } else if (BLEND == BL_ALPHA) {
+        vec_alpha(o, t, c, k, n > 8);
+    } else {
+        // One more, so that white stays white.
+        const int dr = (p->dc[0] + 512) >> 10, dg = (p->dc[1] + 512) >> 10, db = (p->dc[2] + 512) >> 10;
+        const int16_t light[9] = {(int16_t)((p->c[0] + 0x10000) >> 10), (int16_t)dr, (int16_t)((p->c[1] + 0x10000) >> 10), (int16_t)dg,
+                                  (int16_t)((p->c[2] + 0x10000) >> 10), (int16_t)db, (int16_t)(dr * 8), (int16_t)(dg * 8), (int16_t)(db * 8)};
+        vec_lit(o, t, light, n > 8);
+    }
+    const uint16_t* q = o;
+    if (mask == (1u << n) - 1) {
+        for (uint16_t* const end = c + (n & ~1); c != end; c += 2, q += 2) {
+            const uint16_t a = q[0], b = q[1];
+            c[0] = a, c[1] = b;
+        }
+        if (n & 1) *c = *q;
+    } else {
+        for (; mask; mask >>= 1, c++, q++) if (mask & 1) *c = *q;
+    }
 }
 
 // The common cases, each a loop of its own. mask: the pixels that show.
@@ -476,6 +514,7 @@ typedef struct {
     float    lod;
     int      now, max_level, how;
     bool     ready, affine, flat, light, slow, clamp, filter;
+    uint16_t vec[12];         // eights()'s constants
     const piece_fn* fn;
 } look_t;
 
@@ -517,8 +556,9 @@ static __attribute__((noinline)) void set_up(look_t* k, const frame_t* f, const 
     if (t0) {
         const float W = (float)(65536 << t0->lw), H = (float)(65536 << t0->lh);
         float so = 0.f, to = 0.f;
-        // Pictures without smaller levels (the 2D ones) are filtered.
-        k->filter = !t0->mipped && t0->linear && k->affine;
+        // Menus and the status bar are filtered. Smoke and blood have no
+        // smaller levels either, but there nobody sees the difference.
+        k->filter = !st->ztest && !t0->mipped && t0->linear && k->affine;
         if (t0->clamp) {
             k->clamp = true;
             k->ulimit = (65536u << t0->lw) - (k->filter ? 65536 : 0);
@@ -565,6 +605,11 @@ static __attribute__((noinline)) void set_up(look_t* k, const frame_t* f, const 
                   (float)(A2->rgba >> s & 255), x10, y10, x20, y20, inv);
             k->dcol[i] = to_int(k->col[i].dx * 65536.f);
         }
+    }
+    if (k->flat && st->blend == BL_ADD) {
+        vec_add_k(k->vec, (k->c0[0] >> 16) + 1, (k->c0[1] >> 16) + 1, (k->c0[2] >> 16) + 1);
+    } else if (k->flat && st->blend == BL_ALPHA) {
+        vec_alpha_k(k->vec, (k->c0[0] >> 16) + 1, (k->c0[1] >> 16) + 1, (k->c0[2] >> 16) + 1, (k->c0[3] >> 16) + 1);
     }
     k->slow = st->blend == BL_GENERIC || st->env1 > ENV_LIGHTMAP ||
               (late_z && (st->blend != BL_OPAQUE || !t0 || t0->fmt != FMT_4444 || st->atest == AT_LT80 || k->filter));
@@ -646,7 +691,7 @@ INLINE uint32_t depth_test(uint16_t* restrict z, uint16_t* restrict zv, int n, f
 
 // The kinds of triangle that make up most of a picture: each gets its own
 // copy of the loops below, without the tests that can't apply. All have a
-// depth test, and a first texture with smaller levels that repeats.
+// depth test and a first texture; that of the opaque ones repeats.
 enum {
     KIND_ANY,
     KIND_WORLD,  // opaque 565 times a light map
@@ -657,10 +702,10 @@ enum {
 
 int sgl_kind_of(const state_t* st) {
     const tex_t* t = &st->t0;
-    if (st->cmd != CMD_TRIS || !st->ztest || st->zequal || st->atest != AT_NONE || !st->tex0 || t->clamp || !t->mipped) {
+    if (st->cmd != CMD_TRIS || !st->ztest || st->zequal || st->atest != AT_NONE || !st->tex0) {
         return KIND_ANY;
     }
-    if (st->blend == BL_OPAQUE && st->zwrite && t->fmt == FMT_565) {
+    if (st->blend == BL_OPAQUE && st->zwrite && t->fmt == FMT_565 && !t->clamp) {
         return st->env1 == ENV_LIGHTMAP ? KIND_WORLD : st->env1 == ENV_OFF ? KIND_MODEL : KIND_ANY;
     }
     if (st->env1 != ENV_OFF || st->zwrite) return KIND_ANY;
@@ -838,7 +883,7 @@ INLINE uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
             if (t0) {
                 if (!k.affine) set_level(&k, t0, w);
                 const int32_t bias = filter ? 0x8000 : 0;
-                if (ANY && k.clamp) {
+                if ((ANY || KIND == KIND_ALPHA || KIND == KIND_ADD) && k.clamp) {
                     const int32_t u = p.u - bias, v = p.v - bias;
                     if ((uint32_t)u >= k.ulimit || (uint32_t)(u + p.du * (n - 1)) >= k.ulimit ||
                         (uint32_t)v >= k.vlimit || (uint32_t)(v + p.dv * (n - 1)) >= k.vlimit) {
@@ -862,9 +907,12 @@ INLINE uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
                     if (up == 31) p.u = p.du = p.ou = p.xu = 0;
                 }
             }
-            if (!ANY && mask == (1u << n) - 1) {
-                const int fmt = KIND == KIND_ALPHA ? FMT_4444 : FMT_565;
-                const int blend = KIND == KIND_ALPHA ? BL_ALPHA : KIND == KIND_ADD ? BL_ADD : BL_OPAQUE;
+            const int fmt = KIND == KIND_ALPHA ? FMT_4444 : FMT_565;
+            const int blend = KIND == KIND_ALPHA ? BL_ALPHA : KIND == KIND_ADD ? BL_ADD : BL_OPAQUE;
+            if (!ANY && n > 4 && (blend == BL_OPAQUE || k.flat)) {
+                const piece_t q = p;
+                eights(crow + x, n, mask, &k.level, &q, k.vec, blend);
+            } else if (!ANY && mask == (1u << n) - 1) {
                 pairs(crow + x, n, &k.level, &p, fmt, 1, blend, 1);
             } else {
                 const piece_t q = p;  // p stays in registers

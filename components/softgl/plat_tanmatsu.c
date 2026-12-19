@@ -24,6 +24,7 @@ static TaskHandle_t      task;
 static uint16_t*         pictures[3];
 
 void q3_frame_done(void);
+void sgl_vec_test(void);
 
 static void raster_task(void* arg) {
     (void)arg;
@@ -107,6 +108,9 @@ void sgl_plat_kick(void) {
         kicked = xSemaphoreCreateBinary();
         done   = xSemaphoreCreateBinary();
         // Its stack in internal RAM: the rasteriser's planes are on it.
+#ifdef SGL_VEC_TEST
+        sgl_vec_test();
+#endif
         xTaskCreatePinnedToCore(raster_task, "q3-raster", RASTER_STACK, NULL, RASTER_PRIORITY, &task, 1);
     }
     xSemaphoreGive(kicked);
