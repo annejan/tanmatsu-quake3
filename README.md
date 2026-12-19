@@ -36,8 +36,8 @@ patch) to the SD card, in `/quake3/baseq3/`.
 | F | Use the item |
 | Tab | Scores |
 
-A USB keyboard and a USB mouse work too. Every key can be changed in Setup,
-Controls.
+A USB keyboard and a USB mouse can be used too; that is not tested in this game
+yet. Every key can be changed in Setup, Controls.
 
 ## Building
 
