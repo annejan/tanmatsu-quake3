@@ -23,7 +23,7 @@ macro(idf_component_register)
     get_filename_component(_n ${CMAKE_CURRENT_LIST_DIR} NAME)
     set(COMPONENT_LIB ${_n})
     set(_s ${_c_SRCS})
-    list(FILTER _s EXCLUDE REGEX "q3_(input|fastread)\\.c$")
+    list(FILTER _s EXCLUDE REGEX "q3_(input|fastread|hot|hot_image)\\.c$")
     add_library(${_n} STATIC ${_s})
     target_include_directories(${_n} PRIVATE ${_c_INCLUDE_DIRS} ${_c_PRIV_INCLUDE_DIRS}
         ${CMAKE_SOURCE_DIR}/stub ${CMAKE_SOURCE_DIR}/../../components/softgl)

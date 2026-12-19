@@ -34,6 +34,7 @@ enum { CMD_TRIS, CMD_CLEAR };
 
 typedef struct {
     uint8_t  cmd, blend, atest, env1;
+    uint8_t  kind;      // which loops draw it: sgl_kind_of()
     uint8_t  src, dst;  // blend factors, for BL_GENERIC
     bool     ztest, zequal, zwrite;
     bool     opaque;  // hides what is behind it: may be drawn out of turn
@@ -75,4 +76,5 @@ typedef struct {
 extern int sgl_w, sgl_h;
 
 void sgl_bin(frame_t* f);
+int  sgl_kind_of(const state_t* s);
 uint32_t sgl_draw_band(const frame_t* f, int band, const band_t* b);  // returns pixels written

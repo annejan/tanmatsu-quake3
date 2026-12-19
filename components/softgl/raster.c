@@ -623,7 +623,34 @@ INLINE uint32_t depth_test(uint16_t* restrict z, uint16_t* restrict zv, int n, f
     return m;
 }
 
-static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, int y0, int y1, const band_t* band) {
+// The kinds of triangle that make up most of a picture: each gets its own
+// copy of the loops below, without the tests that can't apply. All have a
+// depth test, and a first texture with smaller levels that repeats.
+enum {
+    KIND_ANY,
+    KIND_WORLD,  // opaque 565 times a light map
+    KIND_MODEL,  // opaque 565 times the vertex colour
+    KIND_ALPHA,  // 4444 over the picture, writes no depth
+    KIND_ADD,    // 565 added to the picture, writes no depth
+};
+
+int sgl_kind_of(const state_t* st) {
+    const tex_t* t = &st->t0;
+    if (st->cmd != CMD_TRIS || !st->ztest || st->zequal || st->atest != AT_NONE || !st->tex0 || t->clamp || !t->mipped) {
+        return KIND_ANY;
+    }
+    if (st->blend == BL_OPAQUE && st->zwrite && t->fmt == FMT_565) {
+        return st->env1 == ENV_LIGHTMAP ? KIND_WORLD : st->env1 == ENV_OFF ? KIND_MODEL : KIND_ANY;
+    }
+    if (st->env1 != ENV_OFF || st->zwrite) return KIND_ANY;
+    if (st->blend == BL_ALPHA && t->fmt == FMT_4444) return KIND_ALPHA;
+    if (st->blend == BL_ADD && t->fmt == FMT_565) return KIND_ADD;
+    return KIND_ANY;
+}
+
+INLINE uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, int y0, int y1, const band_t* band,
+                         const int KIND) {
+    const bool ANY = KIND == KIND_ANY;
     const pos_t* P0 = &f->pos[st->pos + t->v[0]];
     const pos_t* P1 = &f->pos[st->pos + t->v[1]];
     const pos_t* P2 = &f->pos[st->pos + t->v[2]];
@@ -663,16 +690,19 @@ static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
     look_t k;
     k.ready = false;
     uint32_t pixels = 0;
-    const tex_t* const t0 = st->tex0 ? &st->t0 : NULL;
+    const tex_t* const t0 = !ANY || st->tex0 ? &st->t0 : NULL;
     const tex_t* const t1 = &st->t1;
     // The state, where writes of pixels can't change it.
-    const bool  ztest = st->ztest, zequal = st->zequal, zwrite = st->zwrite, late_z = st->atest != AT_NONE;
+    const bool  ztest = ANY ? st->ztest : true, zequal = ANY && st->zequal, late_z = ANY && st->atest != AT_NONE;
+    const bool  zwrite = ANY ? st->zwrite : KIND == KIND_WORLD || KIND == KIND_MODEL;
     const bool  depth = ztest || zwrite;
     const float zscale = st->zscale, dd = iw.dx * zscale;
     const int   sx0 = st->sx0, sx1 = st->sx1;
     const int   pitch = sgl_w;
     uint16_t*   crow = band->colour + (top - band_y) * pitch;
     uint16_t*   zrow = band->depth + (top - band_y) * pitch;
+
+    bool        light = false, filter = false;  // known for a KIND, see set_up() for the others
 
     for (int y = top; y < bottom; y++, crow += pitch, zrow += pitch) {
         const float yc = y + .5f;
@@ -708,16 +738,17 @@ static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
 
             if (!k.ready) {
                 set_up(&k, f, t, st, P0, P1, P2, inv);
+                light = ANY ? k.light : KIND == KIND_WORLD, filter = ANY && k.filter;
             }
             uint16_t* const zlate = late_z && zwrite ? zrow + x : NULL;
-            if (k.slow) {
+            if (ANY && k.slow) {
                 draw_slow(crow + x, zlate, zv, mask, n, st, &k, &iw, dx, dy);
                 continue;
             }
             if (!have_row) {
                 have_row = true;
                 if (t0) su = k.su.v + dy * k.su.dy, sv = k.sv.v + dy * k.sv.dy;
-                if (k.light) lu = k.lu.v + dy * k.lu.dy, lv = k.lv.v + dy * k.lv.dy;
+                if (light) lu = k.lu.v + dy * k.lu.dy, lv = k.lv.v + dy * k.lv.dy;
             }
 
             const bool more = n == SEG && x + SEG < x1;
@@ -734,13 +765,13 @@ static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
             // The piece's first pixel, unless the last piece ended there.
             if (have_end) {
                 p.u = eu, p.v = ev;
-                if (k.light) memcpy(p.c, ec, sizeof p.c);
+                if (light) memcpy(p.c, ec, sizeof p.c);
             } else {
                 if (!k.affine) w = 1.f / (iw_row + dx * iw.dx);
                 if (t0) p.u = to_int((su + dx * k.su.dx) * w), p.v = to_int((sv + dx * k.sv.dx) * w);
-                if (k.light) LIGHT(dx, w, p.c);
+                if (light) LIGHT(dx, w, p.c);
             }
-            if (!k.light) {
+            if (!light) {
                 // Linear on the screen; the centre of a pixel is never outside.
                 if (k.flat) {
                     memcpy(p.c, k.c0, sizeof p.c);
@@ -758,7 +789,7 @@ static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
                 } else {
                     p.du = to_int((k.su.dx - (float)p.u * iw.dx) * w), p.dv = to_int((k.sv.dx - (float)p.v * iw.dx) * w);
                 }
-                if (k.light) memset(p.dc, 0, sizeof p.dc);
+                if (light) memset(p.dc, 0, sizeof p.dc);
             } else {
                 const float ex = dx + (float)steps;
                 if (!k.affine) w = 1.f / (iw_row + ex * iw.dx);
@@ -773,7 +804,7 @@ static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
                         p.du = to_int((float)(eu - p.u) * part[steps]), p.dv = to_int((float)(ev - p.v) * part[steps]);
                     }
                 }
-                if (k.light) {
+                if (light) {
                     LIGHT(ex, w, ec);
                     if (more) {
                         for (int i = 0; i < 4; i++) p.dc[i] = (ec[i] - p.c[i]) >> 4;
@@ -785,8 +816,8 @@ static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
 #undef LIGHT
             if (t0) {
                 if (!k.affine) set_level(&k, t0, w);
-                const int32_t bias = k.filter ? 0x8000 : 0;
-                if (k.clamp) {
+                const int32_t bias = filter ? 0x8000 : 0;
+                if (ANY && k.clamp) {
                     const int32_t u = p.u - bias, v = p.v - bias;
                     if ((uint32_t)u >= k.ulimit || (uint32_t)(u + p.du * (n - 1)) >= k.ulimit ||
                         (uint32_t)v >= k.vlimit || (uint32_t)(v + p.dv * (n - 1)) >= k.vlimit) {
@@ -794,25 +825,45 @@ static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
                         continue;
                     }
                 }
-                if (k.filter) {
+                if (filter) {
                     p.u -= bias, p.v -= bias;
-                } else if (k.how == HOW_DITHER) {
+                } else if (k.how != HOW_DITHER) {
+                    p.ou = p.ov = p.xu = p.xv = 0;
+                } else {
                     static const int32_t du[2][2] = {{-0x4000, 0}, {0x4000, -0x8000}};
                     static const int32_t dv[2][2] = {{-0x8000, 0x4000}, {0, -0x4000}};
                     p.ou = du[y & 1][x & 1], p.xu = p.ou ^ du[y & 1][~x & 1];
                     p.ov = dv[y & 1][x & 1], p.xv = p.ov ^ dv[y & 1][~x & 1];
                 }
-                if (!k.filter) {  // the texture's width to 2^32
+                if (!filter) {  // the texture's width to 2^32
                     const int up = k.level.umask ? 16 - t0->lw : 31;
                     p.u <<= up, p.du <<= up, p.ou <<= up, p.xu <<= up;
                     if (up == 31) p.u = p.du = p.ou = p.xu = 0;
                 }
             }
-            k.fn[k.how](crow + x, zlate, zv, mask, n, &k.level, &p);
+            if (!ANY && mask == (1u << n) - 1) {
+                const int fmt = KIND == KIND_ALPHA ? FMT_4444 : FMT_565;
+                const int blend = KIND == KIND_ALPHA ? BL_ALPHA : KIND == KIND_ADD ? BL_ADD : BL_OPAQUE;
+                pairs(crow + x, n, &k.level, &p, fmt, 1, blend, 1);
+            } else {
+                const piece_t q = p;  // p stays in registers
+                k.fn[k.how](crow + x, zlate, zv, mask, n, &k.level, &q);
+            }
         }
     }
     return pixels;
 }
+
+#define KIND_FN(name, kind)                                                                                         \
+    static __attribute__((noinline)) uint32_t name(const frame_t* f, const tri_t* t, const state_t* st, int y0, int y1, \
+                                                   const band_t* band) {                                                \
+        return draw_tri(f, t, st, y0, y1, band, kind);                                                                  \
+    }
+KIND_FN(draw_any, KIND_ANY)
+KIND_FN(draw_world, KIND_WORLD)
+KIND_FN(draw_model, KIND_MODEL)
+KIND_FN(draw_alpha, KIND_ALPHA)
+KIND_FN(draw_add, KIND_ADD)
 
 static inline void put(frame_t* f, uint32_t* at, uint32_t i) {
     for (int b = f->tris[i].band0; b <= f->tris[i].band1; b++) {
@@ -874,7 +925,9 @@ uint32_t sgl_draw_band(const frame_t* f, int band, const band_t* out) {
             }
             continue;
         }
-        pixels += draw_tri(f, t, st, y0, y1, out);
+        static uint32_t (*const draw[])(const frame_t*, const tri_t*, const state_t*, int, int, const band_t*) = {
+            draw_any, draw_world, draw_model, draw_alpha, draw_add};
+        pixels += draw[st->kind](f, t, st, y0, y1, out);
     }
     memcpy(f->picture + y0 * sgl_w, out->colour, bytes);
     return pixels;

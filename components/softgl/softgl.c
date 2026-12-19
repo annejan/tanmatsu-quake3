@@ -439,7 +439,8 @@ static bool add_state(const state_t* s) {
     if (cur->nstates >= MAX_STATES) {
         return false;
     }
-    cur->states[cur->nstates++] = *s;
+    cur->states[cur->nstates] = *s;
+    cur->states[cur->nstates++].kind = sgl_kind_of(s);
     return true;
 }
 

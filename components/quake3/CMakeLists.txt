@@ -60,6 +60,10 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE BOTLIB USE_INTERNAL_JPEG NO_
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=FS_FindVM"
     "-Wl,--wrap=read,--wrap=sdmmc_read_sectors,--wrap=sdmmc_write_sectors,--wrap=sdmmc_erase_sectors")
 
+if(NOT ESP_PLATFORM)  # host/badge
+    return()
+endif()
+
 # hot/functions.txt as input sections of hot/hot.ld.in. The project's
 # CMakeLists.txt adds the script to the app's link, ahead of ESP-IDF's own,
 # and runs hot/fill_image.py after it.
