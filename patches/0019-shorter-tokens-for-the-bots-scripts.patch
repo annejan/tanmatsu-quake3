@@ -1,0 +1,17 @@
+The bots' files are parsed with a token of 1 KB for each word of each #define:
+0.5 MB of the zone for a moment when a bot joins. The longest string in them has
+135 characters.
+
+diff --git a/code/botlib/l_script.h b/code/botlib/l_script.h
+index 816e0b1..d0dce13 100644
+--- a/code/botlib/l_script.h
++++ b/code/botlib/l_script.h
+@@ -37,7 +37,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #define DOLLAR
+ 
+ //maximum token length
+-#define MAX_TOKEN					1024
++#define MAX_TOKEN					384
+ 
+ #if defined(BSPC) && !defined(QDECL)
+ #define QDECL
