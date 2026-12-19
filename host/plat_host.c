@@ -4,7 +4,9 @@
 // The PC's side of softgl, for tests: a second thread as the second core, and
 // a hidden window, because the engine's input code wants one. With
 // SGL_THREADS=1 all is drawn on one thread.
+#ifndef NO_WINDOW  // host/badge
 #include <SDL.h>
+#endif
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdio.h>
@@ -15,7 +17,6 @@ static sem_t kicked, done;
 static uint16_t pictures[3][SGL_MAX_W * SGL_MAX_H];
 static int at;
 static int two = -1;
-static SDL_Window *window;
 
 static void *worker(void *arg) {
     (void)arg;
@@ -24,11 +25,14 @@ static void *worker(void *arg) {
         sgl_work(1);
     }
 }
+#ifndef NO_WINDOW
+static SDL_Window *window;
 void *q3_plat_window(void) {
     if (!SDL_WasInit(SDL_INIT_VIDEO)) SDL_Init(SDL_INIT_VIDEO);
     if (!window) window = SDL_CreateWindow("softgl", 0, 0, SGL_MAX_W, SGL_MAX_H, SDL_WINDOW_HIDDEN);
     return window;
 }
+#endif
 void *sgl_plat_alloc(size_t n) { return calloc(1, n); }
 void *sgl_plat_alloc_fast(size_t n) { return calloc(1, n); }
 void sgl_plat_free(void *p) { free(p); }

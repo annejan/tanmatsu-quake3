@@ -1,0 +1,55 @@
+The buffers for an image that loads (up to 1 MB) come from the heap, not from
+the 3 MB zone.
+
+diff --git a/code/client/cl_main.c b/code/client/cl_main.c
+index d8c8c66..e4f7e99 100644
+--- a/code/client/cl_main.c
++++ b/code/client/cl_main.c
+@@ -3234,10 +3234,37 @@ void CL_StartHunkUsers( qboolean rendererOnly ) {
+ CL_RefMalloc
+ ============
+ */
+-void *CL_RefMalloc( int size ) {
++// An image being loaded needs up to 1 MB for a moment: from the heap, so that
++// the zone need not have room for it.
++#define BIG_REF_ALLOC	32768
++static void *cl_refBig[8];
++
++static void *CL_RefMalloc( int size ) {
++	if ( size >= BIG_REF_ALLOC ) {
++		for ( int i = 0; i < ARRAY_LEN( cl_refBig ); i++ ) {
++			if ( !cl_refBig[i] ) {
++				cl_refBig[i] = calloc( 1, size );
++				if ( cl_refBig[i] ) {
++					return cl_refBig[i];
++				}
++				break;
++			}
++		}
++	}
+ 	return Z_TagMalloc( size, TAG_RENDERER );
+ }
+ 
++static void CL_RefFree( void *ptr ) {
++	for ( int i = 0; i < ARRAY_LEN( cl_refBig ); i++ ) {
++		if ( ptr && ptr == cl_refBig[i] ) {
++			cl_refBig[i] = NULL;
++			free( ptr );
++			return;
++		}
++	}
++	Z_Free( ptr );
++}
++
+ int CL_ScaledMilliseconds(void) {
+ 	return Sys_Milliseconds()*com_timescale->value;
+ }
+@@ -3293,7 +3320,7 @@ void CL_InitRef( void ) {
+ 	ri.Error = Com_Error;
+ 	ri.Milliseconds = CL_ScaledMilliseconds;
+ 	ri.Malloc = CL_RefMalloc;
+-	ri.Free = Z_Free;
++	ri.Free = CL_RefFree;
+ #ifdef HUNK_DEBUG
+ 	ri.Hunk_AllocDebug = Hunk_AllocDebug;
+ #else

@@ -25,7 +25,7 @@
 #include "tpk_crashlog.h"
 #include "tpk_sdlog.h"
 
-static char install_path[MAX_OSPATH] = Q3_BASE;
+#define install_path Q3_BASE
 
 void  Sys_SetBinaryPath(const char* path) { (void)path; }
 char* Sys_BinaryPath(void) { return install_path; }
@@ -244,7 +244,11 @@ void* Sys_LoadGameDll(const char* name, vmMainProc* entry, intptr_t (*systemcall
     return NULL;
 }
 void     Sys_UnloadDll(void* h) { (void)h; }
-qboolean Sys_DllExtension(const char* name) { (void)name; return qtrue; }
+// The engine refuses to write files with such a name.
+qboolean Sys_DllExtension(const char* name) {
+    const char* dot = strrchr(name, '.');
+    return dot != NULL && !Q_stricmp(dot, DLL_EXT);
+}
 
 // --- the main loop ----------------------------------------------------------
 

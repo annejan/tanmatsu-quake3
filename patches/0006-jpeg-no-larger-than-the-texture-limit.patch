@@ -1,0 +1,21 @@
+A 512x512 JPEG needs 1 MB of the zone as RGBA. softgl's textures are at most
+256x256, so libjpeg unpacks it at half size: a quarter of the memory, and
+faster.
+
+diff --git a/code/renderercommon/tr_image_jpg.c b/code/renderercommon/tr_image_jpg.c
+index a9bbca1..395adf5 100644
+--- a/code/renderercommon/tr_image_jpg.c
++++ b/code/renderercommon/tr_image_jpg.c
+@@ -170,6 +170,12 @@ void R_LoadJPG(const char *filename, unsigned char **pic, int *width, int *heigh
+    */
+   cinfo.out_color_space = JCS_RGB;
+ 
++  // The upload makes nothing larger than 256: do not unpack more than that.
++  cinfo.scale_num = cinfo.scale_denom = 1;
++  while ( cinfo.scale_denom < 8 && ( cinfo.image_width > 256 * cinfo.scale_denom || cinfo.image_height > 256 * cinfo.scale_denom ) ) {
++    cinfo.scale_denom *= 2;
++  }
++
+   /* Step 5: Start decompressor */
+ 
+   (void) jpeg_start_decompress(&cinfo);

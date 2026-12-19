@@ -15,6 +15,12 @@
 // are software on this chip. With a float argument, the float function.
 #include <math.h>
 #include <stdlib.h>
+#ifndef ESP_PLATFORM  // host/badge: the plain C code, as on the badge, not x86 assembly
+#include <setjmp.h>
+#include <stdio.h>
+#include <string.h>
+#undef __i386__
+#endif
 #define Q3_F1(fn, x) _Generic((x), float: fn##f, default: fn)(x)
 #define sqrt(x)  Q3_F1(sqrt, x)
 #define sin(x)   Q3_F1(sin, x)

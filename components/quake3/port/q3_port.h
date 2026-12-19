@@ -6,7 +6,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#define Q3_BASE       "/sd/quake3"
+#ifdef ESP_PLATFORM
+#define Q3_BASE "/sd/quake3"
+#else
+extern char q3_base[];  // host/badge/main.c
+#define Q3_BASE q3_base
+#endif
 #define Q3_SOUND_RATE 22050
 
 void q3_run(const char* command_line);  // the engine; does not return
