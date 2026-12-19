@@ -41,6 +41,15 @@ void* sgl_plat_alloc_fast(size_t size) {
 }
 void sgl_plat_free(void* p) { heap_caps_free(p); }
 
+// What the game still needs after a map's textures: images that unpack, the
+// video decoder. The map's file goes back to the heap when the map is loaded
+// (patches/0010).
+extern int hunk_heapTempBytes;
+bool sgl_plat_low(int level) {
+    const int free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), keep = level == 1 ? 2000 * 1024 : 1000 * 1024;
+    return free < 600 * 1024 || free + hunk_heapTempBytes < keep;
+}
+
 void sgl_plat_kick(void) {
     if (task == NULL) {
         kicked = xSemaphoreCreateBinary();

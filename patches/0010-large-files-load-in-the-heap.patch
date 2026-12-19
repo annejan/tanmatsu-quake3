@@ -1,0 +1,79 @@
+A map's file is in memory twice while it loads. Files of
+512 KB and more, and what does not fit in the hunk, load in the heap.
+
+diff --git a/code/qcommon/common.c b/code/qcommon/common.c
+index d83c4e4..022e7d3 100644
+--- a/code/qcommon/common.c
++++ b/code/qcommon/common.c
+@@ -1795,6 +1795,39 @@ Multiple files can be loaded in temporary memory.
+ When the files-in-use count reaches zero, all temp memory will be deleted
+ =================
+ */
++// Large files while they load: from the heap.
++#define	HUNK_HEAP_MAGIC	0x89537894
++#define	HUNK_HEAP_SIZE	(512*1024)
++static void	*hunk_heapTemp[16];
++int	hunk_heapTempBytes;
++
++static void *Hunk_AllocateHeapTemp( int size ) {
++	for ( int i = 0; i < ARRAY_LEN( hunk_heapTemp ); i++ ) {
++		if ( !hunk_heapTemp[i] ) {
++			hunkHeader_t *hdr = malloc( size );
++			if ( !hdr ) {
++				return NULL;
++			}
++			hdr->magic = HUNK_HEAP_MAGIC;
++			hdr->size = size;
++			hunk_heapTemp[i] = hdr;
++			hunk_heapTempBytes += size;
++			return hdr + 1;
++		}
++	}
++	return NULL;
++}
++
++static void Hunk_FreeHeapTemp( void *hdr ) {
++	for ( int i = 0; i < ARRAY_LEN( hunk_heapTemp ); i++ ) {
++		if ( hunk_heapTemp[i] && ( !hdr || hunk_heapTemp[i] == hdr ) ) {
++			hunk_heapTempBytes -= ((hunkHeader_t *)hunk_heapTemp[i])->size;
++			free( hunk_heapTemp[i] );
++			hunk_heapTemp[i] = NULL;
++		}
++	}
++}
++
+ void *Hunk_AllocateTempMemory( int size ) {
+ 	void		*buf;
+ 	hunkHeader_t	*hdr;
+@@ -1812,6 +1845,12 @@ void *Hunk_AllocateTempMemory( int size ) {
+ 
+ 	size = PAD(size, sizeof(intptr_t)) + sizeof( hunkHeader_t );
+ 
++	if ( size >= HUNK_HEAP_SIZE || hunk_temp->temp + hunk_permanent->permanent + size > s_hunkTotal ) {
++		buf = Hunk_AllocateHeapTemp( size );
++		if ( buf ) {
++			return buf;
++		}
++	}
+ 	if ( hunk_temp->temp + hunk_permanent->permanent + size > s_hunkTotal ) {
+ 		Com_Error( ERR_DROP, "Hunk_AllocateTempMemory: failed on %i", size );
+ 	}
+@@ -1859,6 +1898,10 @@ void Hunk_FreeTempMemory( void *buf ) {
+ 
+ 
+ 	hdr = ( (hunkHeader_t *)buf ) - 1;
++	if ( hdr->magic == HUNK_HEAP_MAGIC ) {
++		Hunk_FreeHeapTemp( hdr );
++		return;
++	}
+ 	if ( hdr->magic != HUNK_MAGIC ) {
+ 		Com_Error( ERR_FATAL, "Hunk_FreeTempMemory: bad magic" );
+ 	}
+@@ -1894,6 +1937,7 @@ permanent allocs use this side.
+ */
+ void Hunk_ClearTempMemory( void ) {
+ 	if ( s_hunkData != NULL ) {
++		Hunk_FreeHeapTemp( NULL );
+ 		hunk_temp->temp = hunk_temp->permanent;
+ 	}
+ }

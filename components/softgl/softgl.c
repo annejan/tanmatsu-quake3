@@ -274,6 +274,16 @@ static void g_TexImage2D(GLenum target, GLint level, GLint internal, GLsizei w, 
         return;
     }
     if (level == 0) {
+        t->skip = 0;
+    } else if (t->data && t->levels == 1 && t->skip + 1 == level && level <= 2 && t->lw > 4 && t->lh > 4 &&
+               sgl_plat_low(level)) {
+        // Little memory left: this level becomes the largest, half the size.
+        sgl_finish();
+        free_data(t);
+        t->skip = level;
+    }
+    level -= t->skip;
+    if (level == 0) {
         const int fmt = has_alpha(internal) ? FMT_4444 : FMT_565, lw = log2i(w), lh = log2i(h);
         sgl_finish();
         if (t->fmt != fmt || t->lw != lw || t->lh != lh || !t->data) {
@@ -322,7 +332,7 @@ static void g_TexSubImage2D(GLenum target, GLint level, GLint x, GLint y, GLsize
                             GLenum type, const GLvoid* px) {
     (void)target, (void)type;
     tex_t* t = bound(gl.unit);
-    if (t && t->data && level < t->levels && format == GL_RGBA) {
+    if (t && t->skip == 0 && t->data && level < t->levels && format == GL_RGBA) {
         sgl_finish();
         store(t, level, x, y, w, h, px);
     }

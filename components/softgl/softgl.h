@@ -31,6 +31,7 @@ extern sgl_stats_t sgl_stats;
 void* sgl_plat_alloc(size_t size);       // large, slow memory is fine
 void* sgl_plat_alloc_fast(size_t size);  // internal RAM, for the bands
 void  sgl_plat_free(void* p);
+bool  sgl_plat_low(int level);  // little memory left: leave out the largest level of a texture (1), or two (2)
 void  sgl_plat_kick(void);               // a frame waits: some worker calls sgl_work()
 void  sgl_plat_wait(void);               // until sgl_plat_done() was called for it
 void  sgl_plat_done(void);               // the last band is finished

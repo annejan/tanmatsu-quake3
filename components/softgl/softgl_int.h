@@ -12,6 +12,7 @@ enum { FMT_NONE, FMT_565, FMT_4444 };
 typedef struct {
     uint8_t  fmt, lw, lh, levels;  // log2 of the size of level 0
     bool     clamp, mipped, linear;
+    uint8_t  skip;  // the largest levels left out, for want of memory
     uint32_t bytes;
     uint16_t* data;
     uint32_t  offset[MAX_LEVELS];  // in texels

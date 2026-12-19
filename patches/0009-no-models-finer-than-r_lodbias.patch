@@ -1,0 +1,20 @@
+With r_lodbias 1 the finest of a model's three levels is never drawn: do not
+load it. Saves 1 to 2 MB of the hunk.
+
+diff --git a/code/renderergl1/tr_model.c b/code/renderergl1/tr_model.c
+index 51269a5..52390c3 100644
+--- a/code/renderergl1/tr_model.c
++++ b/code/renderergl1/tr_model.c
+@@ -61,6 +61,12 @@ qhandle_t R_RegisterMD3(const char *name, model_t *mod)
+ 
+ 	for (lod = MD3_MAX_LODS - 1 ; lod >= 0 ; lod--)
+ 	{
++		// Never drawn: the level is at least r_lodbias.
++		if ( numLoaded && lod < r_lodbias->integer ) {
++			lod++;
++			break;
++		}
++
+ 		if(lod)
+ 			Com_sprintf(namebuf, sizeof(namebuf), "%s_%d.%s", filename, lod, fext);
+ 		else

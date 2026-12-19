@@ -36,6 +36,11 @@ void *q3_plat_window(void) {
 void *sgl_plat_alloc(size_t n) { return calloc(1, n); }
 void *sgl_plat_alloc_fast(size_t n) { return calloc(1, n); }
 void sgl_plat_free(void *p) { free(p); }
+// SGL_TEX_KB=<n>: as if there were n KB for textures.
+bool sgl_plat_low(int level) {
+    const char *e = getenv("SGL_TEX_KB");
+    return e && (int)(sgl_stats.tex_bytes / 1024) > atoi(e) - (level == 1 ? 2000 : 1000);
+}
 void sgl_plat_kick(void) {
     if (two < 0) {
         const char *t = getenv("SGL_THREADS");
