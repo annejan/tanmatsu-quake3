@@ -1,0 +1,146 @@
+The mixer paints the same 0.15 seconds in each frame, and decoded them again
+each time. It now keeps the samples of the last 16 sounds (148 KB) and decodes
+only the new ones.
+
+diff --git a/code/client/snd_local.h b/code/client/snd_local.h
+index 57a59e4..ca9de49 100644
+--- a/code/client/snd_local.h
++++ b/code/client/snd_local.h
+@@ -233,6 +233,7 @@ void S_Spatialize(channel_t *ch);
+ int  S_AdpcmMemoryNeeded( const wavinfo_t *info );
+ void S_AdpcmEncodeSound( sfx_t *sfx, short *samples );
+ void S_AdpcmGetSamples(sndBuffer *chunk, short *to);
++void S_ForgetDecoded( const sfx_t *sfx );
+ void S_AdpcmRead(const sndBuffer *chunk, int offset, int count, short *to);
+ 
+ // wavelet function
+diff --git a/code/client/snd_mem.c b/code/client/snd_mem.c
+index bc5ad91..0c9d56f 100644
+--- a/code/client/snd_mem.c
++++ b/code/client/snd_mem.c
+@@ -219,6 +219,8 @@ qboolean S_LoadSound( sfx_t *sfx )
+ 	snd_info_t	info;
+ //	int		size;
+ 
++	S_ForgetDecoded( sfx );
++
+ 	// load it in
+ 	data = S_CodecLoad(sfx->soundName, &info);
+ 	if(!data)
+diff --git a/code/client/snd_mix.c b/code/client/snd_mix.c
+index 166aaa1..4941960 100644
+--- a/code/client/snd_mix.c
++++ b/code/client/snd_mix.c
+@@ -402,34 +402,93 @@ void S_PaintChannelFromWavelet( channel_t *ch, sfx_t *sc, int count, int sampleO
+ 	}
+ }
+ 
++/*
++====================
++S_DecodedSamples
++
++The mixer paints the same 0.15 seconds again in each frame, with what is new.
++This keeps what it decoded for the last sounds, so that only the new part is
++decoded. Gives count samples (at most PAINTBUFFER_SIZE) of a sound from offset.
++====================
++*/
++#define	DECODED_SOUNDS		16
++#define	DECODED_SIZE		(PAINTBUFFER_SIZE + 512)
++
++typedef struct {
++	const sfx_t		*sfx;
++	int				from, to;		// the samples that data has
++	unsigned int	used;
++	short			data[DECODED_SIZE];
++} decodedSound_t;
++
++static decodedSound_t	s_decoded[DECODED_SOUNDS];
++
++void S_ForgetDecoded( const sfx_t *sfx ) {
++	int	i;
++
++	for ( i = 0 ; i < DECODED_SOUNDS ; i++ ) {
++		if ( s_decoded[i].sfx == sfx ) {
++			s_decoded[i].sfx = NULL;
++		}
++	}
++}
++
++static const short *S_DecodedSamples( const sfx_t *sfx, int offset, int count ) {
++	static unsigned int	uses;
++	decodedSound_t		*d = NULL, *oldest = s_decoded;
++	const sndBuffer		*chunk;
++	int					i, n, at;
++
++	for ( i = 0 ; i < DECODED_SOUNDS ; i++ ) {
++		if ( s_decoded[i].sfx == sfx && s_decoded[i].from <= offset && offset <= s_decoded[i].to ) {
++			d = &s_decoded[i];
++			break;
++		}
++		if ( s_decoded[i].used < oldest->used ) {
++			oldest = &s_decoded[i];
++		}
++	}
++	if ( !d ) {
++		d = oldest;
++		d->sfx = sfx;
++		d->from = d->to = offset;
++	}
++	d->used = ++uses;
++	if ( offset + count - d->from > DECODED_SIZE ) {
++		memmove( d->data, d->data + offset - d->from, ( d->to - offset ) * sizeof( short ) );
++		d->from = offset;
++	}
++	if ( d->to < offset + count ) {
++		chunk = sfx->soundData;
++		for ( at = d->to ; chunk && at >= SND_CHUNK_SIZE*4 ; at -= SND_CHUNK_SIZE*4 ) {
++			chunk = chunk->next;
++		}
++		for ( ; chunk && d->to < offset + count ; d->to += n, at = 0, chunk = chunk->next ) {
++			n = MIN( offset + count - d->to, SND_CHUNK_SIZE*4 - at );
++			S_AdpcmRead( chunk, at, n, d->data + d->to - d->from );
++		}
++	}
++	return d->data + offset - d->from;
++}
++
+ void S_PaintChannelFromADPCM( channel_t *ch, sfx_t *sc, int count, int sampleOffset, int bufferOffset ) {
+ 	const int				leftvol = ch->leftvol*snd_vol, rightvol = ch->rightvol*snd_vol;
+ 	portable_samplepair_t	*samp = &paintbuffer[ bufferOffset ];
+-	sndBuffer				*chunk = sc->soundData;
+-	short					samples[256];
+-	int						i, n;
++	const short				*samples;
++	int						i;
+ 
+ 	if (ch->doppler) {
+ 		sampleOffset = sampleOffset*ch->oldDopplerScale;
+ 	}
+-
+-	while (chunk && sampleOffset>=(SND_CHUNK_SIZE*4)) {
+-		chunk = chunk->next;
+-		sampleOffset -= (SND_CHUNK_SIZE*4);
++	count = MIN( count, sc->soundLength - sampleOffset );	// the doppler effect can go past the end
++	if ( sampleOffset < 0 || count <= 0 ) {
++		return;
+ 	}
+ 
+-	for ( ; chunk && count > 0 ; count -= n, samp += n ) {
+-		n = MIN( count, MIN( (int)ARRAY_LEN( samples ), SND_CHUNK_SIZE*4 - sampleOffset ) );
+-		S_AdpcmRead( chunk, sampleOffset, n, samples );
+-		for ( i = 0 ; i < n ; i++ ) {
+-			samp[i].left += (samples[i] * leftvol)>>8;
+-			samp[i].right += (samples[i] * rightvol)>>8;
+-		}
+-		sampleOffset += n;
+-		if (sampleOffset == SND_CHUNK_SIZE*4) {
+-			chunk = chunk->next;
+-			sampleOffset = 0;
+-		}
++	samples = S_DecodedSamples( sc, sampleOffset, count );
++	for ( i = 0 ; i < count ; i++ ) {
++		samp[i].left += (samples[i] * leftvol)>>8;
++		samp[i].right += (samples[i] * rightvol)>>8;
+ 	}
+ }
+ 
