@@ -53,7 +53,10 @@
 - 11: the renderer reads a map in parts. q3dm7 plays with 4 bots, 17 fps, 0.54 MB of PSRAM free.
   q3dm12 loads, then a joining bot runs the zone out (the error screen, no crash).
 - 12: not on the badge. 1.1 MB less in static tables.
-- 13: shorter tokens for the bots' scripts. Not yet tried on the badge.
+- 13: 15.9 fps (noise: +-0.3). Shorter tokens for the bots' scripts. q3dm12 plays with 4 bots,
+  8.3 fps in one heavy view (4000 triangles, a fifth of the time in the slow pixel loop).
+- 14: fast loops for three more blends. q3dm12: 17.4 fps from another start point, 0.8 MB of
+  PSRAM free. Benchmark not run. Waits for the human's playtest: menu, sound, keys, other maps.
 
 ## Lessons for the skill
 
