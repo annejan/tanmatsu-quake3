@@ -30,6 +30,15 @@ are. Each part keeps its own licence. All of them allow this combination.
    Marcel Sondaar's and IBM's VGA fonts.
 5. The build scaffolding comes from Nicolai Electronics' tanmatsu-template,
    under CC0-1.0.
+6. The network, from ESP-IDF and the component registry:
+   - lwIP, copyright (c) 2001-2004 Swedish Institute of Computer Science and
+     its contributors, under the 3-clause BSD licence.
+   - ESP-Hosted and ESP Wi-Fi Remote, copyright Espressif Systems, changed by
+     Nicolai Electronics, under the Apache License 2.0.
+   - Mbed TLS and TF-PSA-Crypto, copyright The Mbed TLS Contributors, used
+     here under the Apache License 2.0.
+   - wifi-manager and tanmatsu-wifi, copyright (c) 2025 Nicolai Electronics,
+     under the MIT licence.
 
 Quake III Arena is a trademark of id Software. This is not an official
 product.

@@ -49,9 +49,9 @@ typedef struct {
 } state_t;
 
 #define MAX_TRIS 12000
-#define MAX_POS 18000
-#define MAX_ATTR 18000
-#define MAX_ATTR1 10000
+#define MAX_POS 15000
+#define MAX_ATTR 24000
+#define MAX_ATTR1 8000
 #define MAX_STATES 900
 #define MAX_REFS 24000
 

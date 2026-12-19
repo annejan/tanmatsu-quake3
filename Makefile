@@ -12,7 +12,7 @@ PORT ?= /dev/ttyACM0
 # Application metadata
 APP_SLUG ?= com.annejan.quake3
 APP_TITLE ?= Quake III Arena
-APP_REVISION ?= 1
+APP_REVISION ?= 2
 APP_DIR ?= /int/apps/$(APP_SLUG)
 
 # Build parameters

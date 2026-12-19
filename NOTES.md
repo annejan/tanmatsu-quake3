@@ -82,8 +82,9 @@
   one: "going great". 9 to 20 fps, median 14; at least 33 KB of internal RAM and 1.7 MB of PSRAM
   free. A server with a map that is not on the card gives "Couldn't load maps/..." and the menu.
   Hosting works in the PC build (two badge engines, search and join), not tried on the badge.
-- Open: 29913 triangles dropped in that game, frames up to the limit of 18000 vertices. No longer
-  only the first seconds of q3dm0.
+- 29913 triangles were dropped in that game. Only `MAX_ATTR` (18000) was full: on 36 maps with
+  8 bots, 85874 frames, the most was 20506 attributes, 12748 positions and 6199 vertices with a
+  second texture. Limits now 24000, 15000 and 8000, for 40 KB more.
 - Network, open: servers with sv_pure 1 refuse the client (the game code is linked in, not read
   from pak8.pk3). The search for servers in the own network finds
   none here: the badge reports no send error, a PC in the same Wi-Fi gets its direct getinfo and
@@ -153,3 +154,6 @@
   symptoms/4-hangs.md.
 - badge_recover on a running game leaves a crash record (an assert in IDLE0): the next start only
   reports it and goes to the launcher. Start the app twice. Badge: yes. Belongs: diagnostics.md.
+- One scan over ESP-Hosted can miss most networks (4 found where 16 were, the stored one missing):
+  scan again until a stored network is found, at most 3 times. Source: main/wifi.c, find_network.
+  Badge: yes. Belongs: symptoms.md.

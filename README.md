@@ -12,8 +12,8 @@ the build applies them to a copy.
 
 Status: plays on the Tanmatsu, with sound, at 10 to 20 frames a second. A fixed
 demo runs at 17 on average, heavy views at 7 to 10. A map takes about 20 s to load. On the badge, 33 of
-the 36 maps were played with bots; q3ctf2 is too large. Multiplayer over a
-network is not built in.
+the 36 maps were played with bots; q3ctf2 is too large. Multiplayer works
+over the badge's Wi-Fi.
 
 ## Game data
 
@@ -38,6 +38,23 @@ patch) to the SD card, in `/quake3/baseq3/`.
 
 A USB mouse works too: look, the left button fires, the right button zooms. A USB
 keyboard is not tested in this game yet. Every key can be changed in Setup, Controls.
+
+## Multiplayer
+
+Set up the Wi-Fi in the launcher's settings first. The game joins the strongest
+network that is stored there when you open Multiplayer; that takes about 7
+seconds. Then choose a server from the list, or type an address with Specify.
+On a public server it ran at 9 to 20 frames a second.
+
+- Servers with `sv_pure 1` refuse the badge ("Unpure Client"), because its game
+  code is built into the app and not read from `pak8.pk3`.
+- The server's map must be on the SD card: the app downloads nothing. Maps made
+  for other mods give "Couldn't load maps/...".
+- The Local list depends on the router: some do not pass on the search. Use
+  Specify then.
+- A game that you start with Create is open to others in the same network.
+- New servers may ask for the CD key. Type it in the game, or copy the file
+  `q3key` from your own installed game to `/quake3/baseq3/`.
 
 ## Building
 

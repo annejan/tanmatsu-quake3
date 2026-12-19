@@ -78,23 +78,25 @@ static int find_network(void) {
 
     esp_wifi_set_mode(WIFI_MODE_STA);
     esp_wifi_start();
-    // The first scan can come back empty. Count the records:
+    // A scan can come back empty or miss most networks (4 of 16, once): scan
+    // until a stored one is there. Count the records:
     // esp_wifi_scan_get_ap_num() always says 0 over ESP-Hosted.
-    for (int scan = 0; records != NULL && scan < 2 && count == 0; scan++) {
+    for (int scan = 0; records != NULL && scan < 3 && best < 0; scan++) {
         count = 32;
         if (esp_wifi_scan_start(NULL, true) != ESP_OK || esp_wifi_scan_get_ap_records(&count, records) != ESP_OK) {
             count = 0;
         }
-    }
-    for (int slot = 0; slot < WIFI_SETTINGS_MAX && count > 0; slot++) {
-        wifi_settings_t settings;
-        if (wifi_settings_get((uint8_t)slot, &settings) != ESP_OK) continue;
-        for (int r = 0; r < count; r++) {
-            if (strncmp((const char*)records[r].ssid, settings.ssid, sizeof(settings.ssid)) == 0 &&
-                records[r].rssi > best_rssi) {
-                best = slot, best_rssi = records[r].rssi;
+        for (int slot = 0; slot < WIFI_SETTINGS_MAX && count > 0; slot++) {
+            wifi_settings_t settings;
+            if (wifi_settings_get((uint8_t)slot, &settings) != ESP_OK) continue;
+            for (int r = 0; r < count; r++) {
+                if (strncmp((const char*)records[r].ssid, settings.ssid, sizeof(settings.ssid)) == 0 &&
+                    records[r].rssi > best_rssi) {
+                    best = slot, best_rssi = records[r].rssi;
+                }
             }
         }
+        if (best < 0) ESP_LOGW(TAG, "Scan %d: %u networks, none of them stored", scan + 1, count);
     }
     free(records);
     ESP_LOGI(TAG, "%u networks in range; the best stored one is slot %d, %d dBm", count, best, best_rssi);
