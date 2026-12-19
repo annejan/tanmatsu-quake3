@@ -26,6 +26,7 @@
 #include "bsp/power.h"
 #include "bsp/storage.h"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_system.h"
@@ -316,8 +317,19 @@ static void heartbeat(void) {
     }
 }
 
+// The stall detector restarts the app. The next start must only report that
+// and go to the launcher: a stall in the start would else go on for ever.
+#define STALLED 0x5a11ed03u
+static RTC_NOINIT_ATTR uint32_t stall_restart;
+
+static void on_restart(void) {
+    if (strcmp(pcTaskGetName(NULL), CONFIG_TPK_CRASHLOG_WATCH_TASK_NAME) == 0) stall_restart = STALLED;
+}
+
 void app_main(void) {
-    const bool crashed = tpk_crashlog_pending();
+    const bool crashed = tpk_crashlog_pending(), stalled = stall_restart == STALLED;
+    stall_restart      = 0;
+    esp_register_shutdown_handler(on_restart);
 
     esp_err_t res = nvs_flash_init();
     if (res == ESP_ERR_NVS_NO_FREE_PAGES || res == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -358,7 +370,7 @@ void app_main(void) {
     tpk_crashlog_report();
     tpk_crashlog_report_stall();
     tpk_sdlog_flush();
-    if (crashed) {
+    if (crashed || stalled) {
         tpk_sdlog_stop();
         bsp_device_restart_to_launcher();
         return;
