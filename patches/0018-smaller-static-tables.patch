@@ -1,0 +1,150 @@
+16 internet servers instead of 128, fonts for Team Arena, strings of 10 KB in
+va(), and the collision code's scratch tables for curves only while a map loads:
+about 1 MB.
+
+diff --git a/code/cgame/cg_particles.c b/code/cgame/cg_particles.c
+index 6bccb70..3a2685a 100644
+--- a/code/cgame/cg_particles.c
++++ b/code/cgame/cg_particles.c
+@@ -141,7 +141,7 @@ static float	shaderAnimSTRatio[MAX_SHADER_ANIMS] = {
+ #ifdef WOLF_PARTICLES
+ #define		MAX_PARTICLES	1024 * 8
+ #else
+-#define		MAX_PARTICLES 1024
++#define		MAX_PARTICLES 256
+ #endif
+ 
+ cparticle_t	*active_particles, *free_particles;
+diff --git a/code/q3_ui/ui_servers2.c b/code/q3_ui/ui_servers2.c
+index 49c3a04..d7e0a68 100644
+--- a/code/q3_ui/ui_servers2.c
++++ b/code/q3_ui/ui_servers2.c
+@@ -32,7 +32,7 @@ MULTIPLAYER MENU (SERVER BROWSER)
+ #include "ui_local.h"
+ 
+ 
+-#define MAX_GLOBALSERVERS		128
++#define MAX_GLOBALSERVERS		16
+ #define MAX_PINGREQUESTS		32
+ #define MAX_ADDRESSLENGTH		64
+ #define MAX_HOSTNAMELENGTH		22
+diff --git a/code/qcommon/cm_load.c b/code/qcommon/cm_load.c
+index 9742c35..748f8f3 100644
+--- a/code/qcommon/cm_load.c
++++ b/code/qcommon/cm_load.c
+@@ -502,6 +502,8 @@ void CMod_LoadPatches( lump_t *surfs, lump_t *verts ) {
+ 	if (verts->filelen % sizeof(*dv))
+ 		Com_Error (ERR_DROP, "MOD_LoadBmodel: funny lump size");
+ 
++	CM_PatchBuffers( qtrue );
++
+ 	// scan through all the surfaces, but only load patches,
+ 	// not planar faces
+ 	for ( i = 0 ; i < count ; i++, in++ ) {
+@@ -534,6 +536,7 @@ void CMod_LoadPatches( lump_t *surfs, lump_t *verts ) {
+ 		// create the internal facet structure
+ 		patch->pc = CM_GeneratePatchCollide( width, height, points );
+ 	}
++	CM_PatchBuffers( qfalse );
+ }
+ 
+ //==================================================================
+diff --git a/code/qcommon/cm_local.h b/code/qcommon/cm_local.h
+index 5848fdc..cdde9df 100644
+--- a/code/qcommon/cm_local.h
++++ b/code/qcommon/cm_local.h
+@@ -191,6 +191,7 @@ qboolean CM_BoundsIntersectPoint( const vec3_t mins, const vec3_t maxs, const ve
+ // cm_patch.c
+ 
+ struct patchCollide_s	*CM_GeneratePatchCollide( int width, int height, vec3_t *points );
++void CM_PatchBuffers( qboolean on );
+ void CM_TraceThroughPatchCollide( traceWork_t *tw, const struct patchCollide_s *pc );
+ qboolean CM_PositionTestInPatchCollide( traceWork_t *tw, const struct patchCollide_s *pc );
+ void CM_ClearLevelPatches( void );
+diff --git a/code/qcommon/cm_patch.c b/code/qcommon/cm_patch.c
+index ffeb2e6..1944925 100644
+--- a/code/qcommon/cm_patch.c
++++ b/code/qcommon/cm_patch.c
+@@ -374,10 +374,24 @@ PATCH COLLIDE GENERATION
+ */
+ 
+ static	int				numPlanes;
+-static	patchPlane_t	planes[MAX_PATCH_PLANES];
++static	patchPlane_t	*planes;
+ 
+ static	int				numFacets;
+-static	facet_t			facets[MAX_FACETS];
++static	facet_t			*facets;	// MAX_FACETS and MAX_PATCH_PLANES, only while a map loads
++
++void CM_PatchBuffers( qboolean on ) {
++	if ( !on ) {
++		free( planes );
++		planes = NULL;
++		facets = NULL;
++	} else if ( !planes ) {
++		planes = malloc( MAX_PATCH_PLANES * sizeof( *planes ) + MAX_FACETS * sizeof( *facets ) );
++		if ( !planes ) {
++			Com_Error( ERR_DROP, "CM_PatchBuffers: no memory" );
++		}
++		facets = (facet_t *)( planes + MAX_PATCH_PLANES );
++	}
++}
+ 
+ #define	NORMAL_EPSILON	0.0001
+ #define	DIST_EPSILON	0.02
+diff --git a/code/qcommon/cvar.c b/code/qcommon/cvar.c
+index 7b219f8..418e80f 100644
+--- a/code/qcommon/cvar.c
++++ b/code/qcommon/cvar.c
+@@ -28,7 +28,7 @@ cvar_t		*cvar_vars = NULL;
+ cvar_t		*cvar_cheats;
+ int			cvar_modifiedFlags;
+ 
+-#define	MAX_CVARS	2048
++#define	MAX_CVARS	1024
+ cvar_t		cvar_indexes[MAX_CVARS];
+ int			cvar_numIndexes;
+ 
+diff --git a/code/qcommon/q_shared.c b/code/qcommon/q_shared.c
+index be72dc7..9879ba6 100644
+--- a/code/qcommon/q_shared.c
++++ b/code/qcommon/q_shared.c
+@@ -1035,7 +1035,7 @@ varargs versions of all text functions.
+ */
+ char	* QDECL va( char *format, ... ) {
+ 	va_list		argptr;
+-	static char string[2][32000]; // in case va is called by nested functions
++	static char string[2][10240]; // in case va is called by nested functions
+ 	static int	index = 0;
+ 	char		*buf;
+ 
+diff --git a/code/qcommon/q_shared.h b/code/qcommon/q_shared.h
+index 4c9c28c..af1504e 100644
+--- a/code/qcommon/q_shared.h
++++ b/code/qcommon/q_shared.h
+@@ -1406,10 +1406,10 @@ typedef enum _flag_status {
+ 
+ 
+ 
+-#define	MAX_GLOBAL_SERVERS				128
++#define	MAX_GLOBAL_SERVERS				16
+ #define	MAX_OTHER_SERVERS					128
+ #define MAX_PINGREQUESTS					32
+-#define MAX_SERVERSTATUSREQUESTS	16
++#define MAX_SERVERSTATUSREQUESTS	2
+ 
+ #define SAY_ALL		0
+ #define SAY_TEAM	1
+diff --git a/code/renderercommon/tr_font.c b/code/renderercommon/tr_font.c
+index 2687bee..df0d6ac 100644
+--- a/code/renderercommon/tr_font.c
++++ b/code/renderercommon/tr_font.c
+@@ -86,7 +86,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ FT_Library ftLibrary = NULL;  
+ #endif
+ 
+-#define MAX_FONTS 6
++#define MAX_FONTS 1 // fonts are for Team Arena
+ static int registeredFontCount = 0;
+ static fontInfo_t registeredFont[MAX_FONTS];
+ 
