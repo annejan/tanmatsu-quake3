@@ -21,6 +21,7 @@ void q3_fatal(const char* text) {
     fflush(stdout);
     _exit(3);
 }
+bool q3_wifi_start(void) { return true; }
 void IN_Init(void* w) { (void)w; }
 void IN_Frame(void) {}
 void IN_Shutdown(void) {}

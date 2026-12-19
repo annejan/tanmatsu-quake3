@@ -18,6 +18,7 @@ void q3_run(const char* command_line);  // the engine; does not return
 void q3_leave(void);                    // main.c: to the launcher, does not return
 void q3_fatal(const char* text);        // main.c: a screen with this text, then the launcher
 void q3_frame_done(void);               // main.c: a picture went to the panel
+bool q3_wifi_start(void);               // main/wifi.c: joins a network, waits for it
 void q3_input_start(void);
 void q3_input_stop(void);
 void q3_fastread_init(void);
