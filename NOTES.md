@@ -85,8 +85,10 @@
 - Open: 29913 triangles dropped in that game, frames up to the limit of 18000 vertices. No longer
   only the first seconds of q3dm0.
 - Network, open: servers with sv_pure 1 refuse the client (the game code is linked in, not read
-  from pak8.pk3). The search for servers in the own network has no answer on the badge yet: the test
-  server did not hear broadcasts at the time.
+  from pak8.pk3). The search for servers in the own network finds
+  none here: the badge reports no send error, a PC in the same Wi-Fi gets its direct getinfo and
+  the badge gets the answer, but none of its broadcasts arrive. The human says the router filters
+  them; not proved. The same search works between two badge engines on a PC.
 
 ## Lessons for the skill
 
