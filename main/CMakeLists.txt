@@ -4,10 +4,15 @@ idf_component_register(
 	SRCS
 		"main.c"
 		"entry.c"
+		"wifi.c"
 		"font/font8x8.c"
 	PRIV_REQUIRES
 		esp_app_format
 		esp_timer
+		esp_event
+		esp_netif
+		esp_wifi
+		tanmatsu-wifi
 		fatfs
 		nvs_flash
 		badge-bsp

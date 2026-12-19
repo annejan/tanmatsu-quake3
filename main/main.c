@@ -41,6 +41,7 @@
 #include "tpk_display.h"
 #include "tpk_profiler.h"
 #include "tpk_sdlog.h"
+#include "wifi.h"
 
 static char const TAG[] = "quake3";
 
@@ -350,6 +351,7 @@ void app_main(void) {
         return;
     }
 
+    wifi_radio_off();
     const bool have_card = mount_sd_card() == ESP_OK;
     if (have_card) {
         mkdir(DATA_DIR, 0777);

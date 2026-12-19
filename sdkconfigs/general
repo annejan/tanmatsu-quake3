@@ -29,3 +29,5 @@ CONFIG_FATFS_FAST_SEEK_BUFFER_SIZE=1024
 # The engine makes many small allocations: only those under 128 bytes go to
 # internal RAM first (tanmatsu-quake2; the default 16384 empties internal RAM)
 CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=128
+# Wi-Fi and lwIP take their buffers from PSRAM when they can.
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
