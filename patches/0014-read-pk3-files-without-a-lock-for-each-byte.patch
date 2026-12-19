@@ -1,0 +1,213 @@
+unzip.c reads the directory of a .pk3 (3539 files) byte by byte through fread(),
+which takes a recursive lock on the badge: most of the first 16 seconds.
+
+diff --git a/code/qcommon/ioapi.c b/code/qcommon/ioapi.c
+index ff394b3..da083e4 100644
+--- a/code/qcommon/ioapi.c
++++ b/code/qcommon/ioapi.c
+@@ -70,102 +70,139 @@ int ZCALLBACK ferror_file_func OF((
+    voidpf stream));
+ 
+ 
+-voidpf ZCALLBACK fopen_file_func (opaque, filename, mode)
+-   voidpf opaque;
+-   const char* filename;
+-   int mode;
++/* Files that are only read, with a buffer of their own: unzip.c reads the
++   directory of a .pk3 one byte at a time, and fread() takes a lock each time. */
++#include <fcntl.h>
++#include <unistd.h>
++
++#define PK_BUFFER 4096
++
++typedef struct {
++    int           fd;
++    int           error;
++    long          at;       /* the position in the file */
++    long          start;    /* the position of the buffer's first byte */
++    long          filled;   /* bytes in the buffer */
++    long          fd_at;    /* where the descriptor is */
++    unsigned char buffer[PK_BUFFER];
++} pk_file_t;
++
++voidpf ZCALLBACK fopen_file_func (voidpf opaque, const char* filename, int mode)
+ {
+-    FILE* file = NULL;
+-    const char* mode_fopen = NULL;
+-    if ((mode & ZLIB_FILEFUNC_MODE_READWRITEFILTER)==ZLIB_FILEFUNC_MODE_READ)
+-        mode_fopen = "rb";
+-    else
+-    if (mode & ZLIB_FILEFUNC_MODE_EXISTING)
+-        mode_fopen = "r+b";
+-    else
+-    if (mode & ZLIB_FILEFUNC_MODE_CREATE)
+-        mode_fopen = "wb";
+-
+-    if ((filename!=NULL) && (mode_fopen != NULL))
+-        file = fopen(filename, mode_fopen);
+-    return file;
++    pk_file_t* f;
++    int fd;
++    if (filename == NULL || (mode & ZLIB_FILEFUNC_MODE_READWRITEFILTER) != ZLIB_FILEFUNC_MODE_READ)
++        return NULL;
++    fd = open(filename, O_RDONLY);
++    if (fd < 0)
++        return NULL;
++    f = (pk_file_t*)malloc(sizeof(*f));
++    if (f == NULL) {
++        close(fd);
++        return NULL;
++    }
++    f->fd = fd;
++    f->error = 0;
++    f->at = f->start = f->filled = f->fd_at = 0;
++    return f;
+ }
+ 
+-
+-uLong ZCALLBACK fread_file_func (opaque, stream, buf, size)
+-   voidpf opaque;
+-   voidpf stream;
+-   void* buf;
+-   uLong size;
++static long pk_read(pk_file_t* f, void* to, long size)
+ {
+-    uLong ret;
+-    ret = (uLong)fread(buf, 1, (size_t)size, (FILE *)stream);
+-    return ret;
++    long done = 0;
++    if (f->fd_at != f->at) {
++        if (lseek(f->fd, f->at, SEEK_SET) < 0) {
++            f->error = 1;
++            return 0;
++        }
++        f->fd_at = f->at;
++    }
++    while (done < size) {
++        const long got = read(f->fd, (char*)to + done, size - done);
++        if (got < 0)
++            f->error = 1;
++        if (got <= 0)
++            break;
++        done += got;
++    }
++    f->fd_at += done;
++    return done;
+ }
+ 
++uLong ZCALLBACK fread_file_func (voidpf opaque, voidpf stream, void* buf, uLong size)
++{
++    pk_file_t* f = (pk_file_t*)stream;
++    unsigned char* to = (unsigned char*)buf;
++    uLong left = size;
++    while (left > 0) {
++        const long offset = f->at - f->start;
++        if (offset >= 0 && offset < f->filled) {
++            uLong n = f->filled - offset;
++            if (n > left) n = left;
++            if (n == 1) *to = f->buffer[offset];
++            else memcpy(to, f->buffer + offset, n);
++            to += n;
++            f->at += n;
++            left -= n;
++        } else if (left >= PK_BUFFER) {
++            const long got = pk_read(f, to, left);
++            f->at += got;
++            left -= got;
++            break;
++        } else {
++            f->start = f->at;
++            f->filled = 0;
++            f->filled = pk_read(f, f->buffer, PK_BUFFER);
++            if (f->filled == 0)
++                break;
++        }
++    }
++    return size - left;
++}
+ 
+-uLong ZCALLBACK fwrite_file_func (opaque, stream, buf, size)
+-   voidpf opaque;
+-   voidpf stream;
+-   const void* buf;
+-   uLong size;
++uLong ZCALLBACK fwrite_file_func (voidpf opaque, voidpf stream, const void* buf, uLong size)
+ {
+-    uLong ret;
+-    ret = (uLong)fwrite(buf, 1, (size_t)size, (FILE *)stream);
+-    return ret;
++    return 0;
+ }
+ 
+-long ZCALLBACK ftell_file_func (opaque, stream)
+-   voidpf opaque;
+-   voidpf stream;
++long ZCALLBACK ftell_file_func (voidpf opaque, voidpf stream)
+ {
+-    long ret;
+-    ret = ftell((FILE *)stream);
+-    return ret;
++    return ((pk_file_t*)stream)->at;
+ }
+ 
+-long ZCALLBACK fseek_file_func (opaque, stream, offset, origin)
+-   voidpf opaque;
+-   voidpf stream;
+-   uLong offset;
+-   int origin;
++long ZCALLBACK fseek_file_func (voidpf opaque, voidpf stream, uLong offset, int origin)
+ {
+-    int fseek_origin=0;
+-    long ret;
++    pk_file_t* f = (pk_file_t*)stream;
+     switch (origin)
+     {
+     case ZLIB_FILEFUNC_SEEK_CUR :
+-        fseek_origin = SEEK_CUR;
++        f->at += (long)offset;
+         break;
+-    case ZLIB_FILEFUNC_SEEK_END :
+-        fseek_origin = SEEK_END;
++    case ZLIB_FILEFUNC_SEEK_END : {
++        const long end = lseek(f->fd, 0, SEEK_END);
++        if (end < 0) return -1;
++        f->fd_at = end;
++        f->at = end + (long)offset;
+         break;
++    }
+     case ZLIB_FILEFUNC_SEEK_SET :
+-        fseek_origin = SEEK_SET;
++        f->at = (long)offset;
+         break;
+     default: return -1;
+     }
+-    ret = 0;
+-    fseek((FILE *)stream, offset, fseek_origin);
+-    return ret;
++    return 0;
+ }
+ 
+-int ZCALLBACK fclose_file_func (opaque, stream)
+-   voidpf opaque;
+-   voidpf stream;
++int ZCALLBACK fclose_file_func (voidpf opaque, voidpf stream)
+ {
+-    int ret;
+-    ret = fclose((FILE *)stream);
++    const int ret = close(((pk_file_t*)stream)->fd);
++    free(stream);
+     return ret;
+ }
+ 
+-int ZCALLBACK ferror_file_func (opaque, stream)
+-   voidpf opaque;
+-   voidpf stream;
++int ZCALLBACK ferror_file_func (voidpf opaque, voidpf stream)
+ {
+-    int ret;
+-    ret = ferror((FILE *)stream);
+-    return ret;
++    return ((pk_file_t*)stream)->error;
+ }
+ 
+ void fill_fopen_filefunc (pzlib_filefunc_def)

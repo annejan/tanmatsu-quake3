@@ -47,6 +47,8 @@
   about 36 to 31 ms in the middle of the demo. PSRAM free in the demo: 0.5 MB (was 0.74 MB).
 - 8: loops of their own for four common kinds of triangle. Not yet measured on the badge.
 - 9: curves are stitched within their group only, for a shorter load. Not yet measured on the badge.
+- 10: pk3 files are read without stdio, and the message tree is a table: both for the start.
+  Not yet measured on the badge.
 
 ## Lessons for the skill
 
@@ -80,3 +82,7 @@
   (`raster.c`, depth_test()). Belongs: symptoms/6-slow.md.
 - `timedemo 1` with `demo four` and `nextdemo quit` in the command line is a benchmark with
   nobody at the badge (126 s at 10 fps). Badge: yes. Belongs: playtest.md.
+- A start of 40 s that looks like the SD card can be locks: minizip reads a .pk3's directory
+  byte by byte through fread(), and each fread() takes a recursive FreeRTOS lock. 45 to 50% of the
+  first 16 s of samples; the card itself took 0.5 s. Read with a buffer of one's own
+  (patch 0014). Profile the load too, in slices. Badge: yes (the profile). Belongs: symptoms/6-slow.md.

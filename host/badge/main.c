@@ -4,6 +4,7 @@
 // The badge's engine on a PC, without a window or sound: the same sources,
 // patches and port files as the app, for a 32-bit processor, so that its
 // memory use is the badge's. usage: q3badge <folder with baseq3> <args>.
+#include <unistd.h>
 #include <pthread.h>
 #include <string.h>
 #include <sys/resource.h>
@@ -50,4 +51,10 @@ int main(int argc, char** argv) {
     for (int i = 2; i < argc; i++) strcat(strcat(line, argv[i]), " ");
     setvbuf(stdout, NULL, _IOLBF, 0);
     q3_run(line);
+}
+
+// port/q3_fastread.c is for the card only.
+ssize_t __real_read(int fd, void *buf, size_t count);
+ssize_t __wrap_read(int fd, void *buf, size_t count) {
+    return __real_read(fd, buf, count);
 }
