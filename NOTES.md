@@ -85,7 +85,11 @@
 - Open: 29913 triangles dropped in that game, frames up to the limit of 18000 vertices. No longer
   only the first seconds of q3dm0.
 - Network, open: servers with sv_pure 1 refuse the client (the game code is linked in, not read
-  from pak8.pk3).
+  from pak8.pk3). The search for servers in the own network has no answer on the badge yet: the test
+  server did not hear broadcasts at the time.
+
+## Lessons for the skill
+
 - A headless 32-bit build of the app's own sources (`host/badge`, stubs of 40 lines) gives
   the badge's memory use and found two faults that would have stopped the first boot.
   Badge: no. Belongs: diagnostics.md.
