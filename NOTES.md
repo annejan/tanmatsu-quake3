@@ -35,6 +35,18 @@
   The human: "it plays !! 6 to 15 FPS". The log: 7.7 to 10.8 frames/s, both cores 97% busy,
   1.4 MB of PSRAM and 165 KB of internal RAM free, textures 1.9 MB (halved by the low-memory
   rule). About 40 s from start to the map.
+  The human left by the menu (Exit Game, Yes) without trouble, and saw one light blue blink of
+  the panel (video underflow) in play.
+- From build 2 the measure is the demo `four` with `timedemo 1`: 1260 frames, the same each run.
+- 2: 10.1 to 10.2 fps. The base line.
+- 3: 11.9 fps. Fast loops for the usual blends; sound decoded from any point; no dropped triangles.
+- 4: 12.5 fps. Two pixels at a time, an integer depth test.
+- 5: 13.3 fps. Opaque triangles near to far.
+- 6: 15.3 fps. The sound decoder's table is built once.
+- 7: 15.9 fps. 403 busy functions (197 KB) run from PSRAM: the engine's part of a frame went from
+  about 36 to 31 ms in the middle of the demo. PSRAM free in the demo: 0.5 MB (was 0.74 MB).
+- 8: loops of their own for four common kinds of triangle. Not yet measured on the badge.
+- 9: curves are stitched within their group only, for a shorter load. Not yet measured on the badge.
 
 ## Lessons for the skill
 
