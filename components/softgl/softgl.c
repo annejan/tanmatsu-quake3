@@ -396,7 +396,11 @@ static bool state_of(state_t* s, bool tc0, bool tc1) {
         if (a == GL_SRC_ALPHA && b == GL_ONE_MINUS_SRC_ALPHA) s->blend = BL_ALPHA;
         if ((a == GL_DST_COLOR && b == GL_ZERO) || (a == GL_ZERO && b == GL_SRC_COLOR)) s->blend = BL_FILTER;
         if (a == GL_ZERO && b == GL_ONE_MINUS_SRC_COLOR) s->blend = BL_DARK;
+        if (a == GL_DST_COLOR && b == GL_ONE_MINUS_DST_ALPHA) s->blend = BL_FILTER;  // the picture's alpha is 1
         if (a == GL_DST_COLOR && b == GL_ONE) s->blend = BL_LIGHT;
+        if (a == GL_DST_COLOR && b == GL_SRC_COLOR) s->blend = BL_TWICE;
+        if (a == GL_DST_COLOR && b == GL_SRC_ALPHA) s->blend = BL_GLOSS;
+        if (a == GL_ONE_MINUS_SRC_ALPHA && b == GL_SRC_ALPHA) s->blend = BL_UNDER;
         if (a == GL_ZERO && b == GL_ONE) return false;
     }
     s->atest = !gl.alpha_test ? AT_NONE : gl.alpha_func == GL_GREATER ? AT_GT0 : gl.alpha_func == GL_LESS ? AT_LT80 : AT_GE80;

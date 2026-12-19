@@ -163,6 +163,7 @@ INLINE uint32_t piece(uint16_t* restrict c, uint16_t* restrict z, const uint16_t
         pairs(c, n, l, p, FMT, LIT, BLEND, HOW == HOW_DITHER);
         return 0;
     }
+    const bool ALPHA = BLEND == BL_ALPHA || BLEND == BL_GLOSS || BLEND == BL_UNDER || ATEST;
     int32_t  u = p->u, v = p->v;
     const int32_t du = p->du, dv = p->dv;
     int32_t  r = p->c[0], g = p->c[1], b = p->c[2], a = p->c[3];
@@ -196,7 +197,7 @@ INLINE uint32_t piece(uint16_t* restrict c, uint16_t* restrict z, const uint16_t
             if (LIT) {
                 // +1/256: white times white stays white.
                 sr = sr * ((r >> 16) + 1) >> 8, sg = sg * ((g >> 16) + 1) >> 8, sb = sb * ((b >> 16) + 1) >> 8;
-                if (BLEND == BL_ALPHA || ATEST) {
+                if (ALPHA) {
                     sa = sa * ((a >> 16) + 1) >> 8;
                 }
             }
@@ -222,12 +223,20 @@ INLINE uint32_t piece(uint16_t* restrict c, uint16_t* restrict z, const uint16_t
                     r5 = r5 * (sr + 1) >> 8, g6 = g6 * (sg + 1) >> 8, b5 = b5 * (sb + 1) >> 8;
                 } else if (BLEND == BL_DARK) {
                     r5 = r5 * (256 - sr) >> 8, g6 = g6 * (256 - sg) >> 8, b5 = b5 * (256 - sb) >> 8;
-                } else if (BLEND == BL_LIGHT) {
-                    r5 += r5 * (sr + 1) >> 8, g6 += g6 * (sg + 1) >> 8, b5 += b5 * (sb + 1) >> 8;
+                } else if (BLEND == BL_LIGHT || BLEND == BL_TWICE || BLEND == BL_GLOSS) {
+                    if (BLEND == BL_LIGHT) {
+                        r5 += r5 * (sr + 1) >> 8, g6 += g6 * (sg + 1) >> 8, b5 += b5 * (sb + 1) >> 8;
+                    } else if (BLEND == BL_TWICE) {
+                        r5 = r5 * (sr + 1) >> 7, g6 = g6 * (sg + 1) >> 7, b5 = b5 * (sb + 1) >> 7;
+                    } else {
+                        sa += 1;
+                        r5 = r5 * (sr + sa) >> 8, g6 = g6 * (sg + sa) >> 8, b5 = b5 * (sb + sa) >> 8;
+                    }
                     if (r5 > 31) r5 = 31;
                     if (g6 > 63) g6 = 63;
                     if (b5 > 31) b5 = 31;
                 } else {
+                    if (BLEND == BL_UNDER) sa = 255 - sa;
                     const int k = sa + (sa >> 7), m = 256 - k;
                     r5 = ((sr >> 3) * k + r5 * m) >> 8;
                     g6 = ((sg >> 2) * k + g6 * m) >> 8;
@@ -241,7 +250,7 @@ INLINE uint32_t piece(uint16_t* restrict c, uint16_t* restrict z, const uint16_t
         if (HOW == HOW_DITHER) ou ^= xu, ov ^= xv;
         if (LIT) {
             r += dr, g += dg, b += db;
-            if (BLEND == BL_ALPHA || ATEST) {
+            if (ALPHA) {
                 a += da;
             }
         }
@@ -268,7 +277,7 @@ P(p_ad_none, FMT_NONE, 1, BL_ADD, AT_NONE)
 PF(p_ad_565, FMT_565, 1, BL_ADD, AT_NONE)
 PF(p_ad_4444, FMT_4444, 1, BL_ADD, AT_NONE)
 P(p_fi_none, FMT_NONE, 1, BL_FILTER, AT_NONE)
-P(p_fi_565, FMT_565, 1, BL_FILTER, AT_NONE)
+PF(p_fi_565, FMT_565, 1, BL_FILTER, AT_NONE)
 P(p_fi_4444, FMT_4444, 1, BL_FILTER, AT_NONE)
 P(p_da_none, FMT_NONE, 1, BL_DARK, AT_NONE)
 P(p_da_565, FMT_565, 1, BL_DARK, AT_NONE)
@@ -276,19 +285,31 @@ P(p_da_4444, FMT_4444, 1, BL_DARK, AT_NONE)
 P(p_li_none, FMT_NONE, 1, BL_LIGHT, AT_NONE)
 P(p_li_565, FMT_565, 1, BL_LIGHT, AT_NONE)
 P(p_li_4444, FMT_4444, 1, BL_LIGHT, AT_NONE)
+P(p_tw_none, FMT_NONE, 1, BL_TWICE, AT_NONE)
+PF(p_tw_565, FMT_565, 1, BL_TWICE, AT_NONE)
+P(p_tw_4444, FMT_4444, 1, BL_TWICE, AT_NONE)
+P(p_gl_none, FMT_NONE, 1, BL_GLOSS, AT_NONE)
+P(p_gl_565, FMT_565, 1, BL_GLOSS, AT_NONE)
+PF(p_gl_4444, FMT_4444, 1, BL_GLOSS, AT_NONE)
+P(p_un_none, FMT_NONE, 1, BL_UNDER, AT_NONE)
+P(p_un_565, FMT_565, 1, BL_UNDER, AT_NONE)
+PF(p_un_4444, FMT_4444, 1, BL_UNDER, AT_NONE)
 P(p_ge80_4444, FMT_4444, 1, BL_OPAQUE, AT_GE80)
 P(p_gt0_4444, FMT_4444, 1, BL_OPAQUE, AT_GT0)
 
 // [blend][format][how]; NULL: piece_slow() does it.
 #define D(name) {name, name##_d, NULL}
 #define DF(name) {name, name##_d, name##_f}
-static const piece_fn pieces[6][3][3] = {
+static const piece_fn pieces[BL_GENERIC][3][3] = {
     {D(p_op_none), DF(p_op_565_lit), DF(p_op_4444_lit)},
     {D(p_al_none), DF(p_al_565), DF(p_al_4444)},
     {D(p_ad_none), DF(p_ad_565), DF(p_ad_4444)},
-    {D(p_fi_none), D(p_fi_565), D(p_fi_4444)},
+    {D(p_fi_none), DF(p_fi_565), D(p_fi_4444)},
     {D(p_da_none), D(p_da_565), D(p_da_4444)},
     {D(p_li_none), D(p_li_565), D(p_li_4444)},
+    {D(p_tw_none), DF(p_tw_565), D(p_tw_4444)},
+    {D(p_gl_none), D(p_gl_565), DF(p_gl_4444)},
+    {D(p_un_none), D(p_un_565), DF(p_un_4444)},
 };
 static const piece_fn piece_565[3] = D(p_op_565), piece_ge80[3] = D(p_ge80_4444), piece_gt0[3] = D(p_gt0_4444);
 
