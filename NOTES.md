@@ -89,6 +89,10 @@
   Wi-Fi message shows, an internet game "played great", single player sounds great, exit works.
   Benchmark 17.5 fps, 0 triangles dropped. Hosting on the badge: a PC in the same network joined,
   21 to 24 fps with 3 players, 43 KB of internal RAM and 2.6 MB of PSRAM free.
+- 0.2.1: the id logo at the start had sound and no picture, seen by the human. Patch 0005 left the
+  video slots at FMV_EOF after it freed their memory, and CIN_SetExtents refuses such a slot: the
+  video was drawn at 0x0. Videos after a map had it too. In the menu they worked, because the
+  intro had reset the slot. Earlier checks used com_introplayed or a map and never saw the start.
 - Network, open: servers with sv_pure 1 refuse the client (the game code is linked in, not read
   from pak8.pk3). The search for servers in the own network finds
   none here: the badge reports no send error, a PC in the same Wi-Fi gets its direct getinfo and

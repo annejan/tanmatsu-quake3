@@ -2,7 +2,7 @@ The video decoder's buffers (2.8 MB) come from the heap when a video starts and
 go back when the hunk is cleared for a map.
 
 diff --git a/code/client/cl_cin.c b/code/client/cl_cin.c
-index 67fb988..eef2b8f 100644
+index 67fb988..4c286f5 100644
 --- a/code/client/cl_cin.c
 +++ b/code/client/cl_cin.c
 @@ -69,14 +69,14 @@ static	long				ROQ_UB_tab[256];
@@ -42,7 +42,7 @@ index 67fb988..eef2b8f 100644
  	}
 +	for ( i = 0 ; i < MAX_VIDEO_HANDLES ; i++ ) {
 +		cinTable[i].buf = NULL;
-+		cinTable[i].status = FMV_EOF;
++		cinTable[i].status = FMV_IDLE;
 +	}
 +	free( cin_mem );
 +	cin_mem = NULL;
