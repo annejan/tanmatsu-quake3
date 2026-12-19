@@ -78,12 +78,14 @@
   game. Joining the Wi-Fi takes 7.3 s and 25 KB of internal RAM; linking Wi-Fi costs 58 KB more
   at the start (235 to 177 KB free). 43 KB free in a game, steady over 9 minutes. The human: smooth, shots
   hit. A match's end and the next match work; a change of map is tested in the PC build only.
+- 20 (branch network): the server browser lists internet servers, and the human played on a public
+  one: "going great". 9 to 20 fps, median 14; at least 33 KB of internal RAM and 1.7 MB of PSRAM
+  free. A server with a map that is not on the card gives "Couldn't load maps/..." and the menu.
+  Hosting works in the PC build (two badge engines, search and join), not tried on the badge.
+- Open: 29913 triangles dropped in that game, frames up to the limit of 18000 vertices. No longer
+  only the first seconds of q3dm0.
 - Network, open: servers with sv_pure 1 refuse the client (the game code is linked in, not read
-  from pak8.pk3); hosting on the badge; the search for servers in the menu; the game stands
-  still while it joins the Wi-Fi.
-
-## Lessons for the skill
-
+  from pak8.pk3).
 - A headless 32-bit build of the app's own sources (`host/badge`, stubs of 40 lines) gives
   the badge's memory use and found two faults that would have stopped the first boot.
   Badge: no. Belongs: diagnostics.md.
