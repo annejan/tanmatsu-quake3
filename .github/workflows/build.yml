@@ -1,0 +1,65 @@
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: An existing tag to build and release again
+        required: true
+
+jobs:
+  reuse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+      # The repository's own files. The submodules keep their own licence files.
+      - run: pipx run reuse==6.3.0 lint
+
+  build:
+    runs-on: ubuntu-latest
+    container: mirror.gcr.io/espressif/idf:v6.0.2
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [tanmatsu]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          submodules: recursive
+      - name: Build
+        shell: bash
+        run: |
+          git config --global --add safe.directory '*'
+          # The release build: no log on the card, no console.
+          make build DEVICE=${{ matrix.device }} RELEASE=1 IDF_PATH="$IDF_PATH" IDF_SOURCE="$IDF_PATH/export.sh"
+          cp build/${{ matrix.device }}-release/application.bin quake3-${{ matrix.device }}.bin
+      - uses: actions/upload-artifact@v7
+        with:
+          name: quake3-${{ matrix.device }}
+          path: quake3-${{ matrix.device }}.bin
+
+  # A tag like v0.1.0 makes a GitHub release with the binary attached.
+  release:
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.tag
+    needs: [reuse, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          merge-multiple: true
+      - name: Attach the binary to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --generate-notes
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" --clobber quake3-*.bin

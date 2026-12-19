@@ -10,8 +10,8 @@ as an unchanged git submodule, and its OpenGL renderer draws through
 ESP32-P4's vector instructions. The changes to the engine are in `patches/`;
 the build applies them to a copy.
 
-Status: work in progress. A fixed demo runs at 17 frames a second on average,
-heavy views at 8 to 10. A map takes about 20 s to load. On the badge, 33 of
+Status: plays on the Tanmatsu, with sound, at 10 to 20 frames a second. A fixed
+demo runs at 17 on average, heavy views at 7 to 10. A map takes about 20 s to load. On the badge, 33 of
 the 36 maps were played with bots; q3ctf2 is too large. Multiplayer over a
 network is not built in.
 
