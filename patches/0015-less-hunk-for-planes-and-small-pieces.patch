@@ -1,0 +1,91 @@
+The renderer uses the collision code's planes, and an allocation is rounded to
+8 bytes, not 32.
+
+diff --git a/code/client/cl_main.c b/code/client/cl_main.c
+index e4f7e99..ee88464 100644
+--- a/code/client/cl_main.c
++++ b/code/client/cl_main.c
+@@ -3330,6 +3330,7 @@ void CL_InitRef( void ) {
+ 	ri.Hunk_FreeTempMemory = Hunk_FreeTempMemory;
+ 
+ 	ri.CM_ClusterPVS = CM_ClusterPVS;
++	ri.CM_Planes = CM_Planes;
+ 	ri.CM_DrawDebugSurface = CM_DrawDebugSurface;
+ 
+ 	ri.FS_ReadFile = FS_ReadFile;
+diff --git a/code/qcommon/cm_load.c b/code/qcommon/cm_load.c
+index 1aa0fbe..9742c35 100644
+--- a/code/qcommon/cm_load.c
++++ b/code/qcommon/cm_load.c
+@@ -839,4 +839,12 @@ void CM_ModelBounds( clipHandle_t model, vec3_t mins, vec3_t maxs ) {
+ 	VectorCopy( cmod->maxs, maxs );
+ }
+ 
+-
++/*
++==================
++CM_Planes
++==================
++*/
++cplane_t *CM_Planes( int *count ) {
++	*count = cm.numPlanes;
++	return cm.planes;
++}
+diff --git a/code/qcommon/cm_public.h b/code/qcommon/cm_public.h
+index 7f379dd..f06c4f8 100644
+--- a/code/qcommon/cm_public.h
++++ b/code/qcommon/cm_public.h
+@@ -47,6 +47,7 @@ void		CM_TransformedBoxTrace( trace_t *results, const vec3_t start, const vec3_t
+ 						  const vec3_t origin, const vec3_t angles, int capsule );
+ 
+ byte		*CM_ClusterPVS (int cluster);
++cplane_t	*CM_Planes( int *count );	// of the map, for the renderer to share
+ 
+ int			CM_PointLeafnum( const vec3_t p );
+ 
+diff --git a/code/qcommon/common.c b/code/qcommon/common.c
+index 022e7d3..7b0facb 100644
+--- a/code/qcommon/common.c
++++ b/code/qcommon/common.c
+@@ -1743,8 +1743,8 @@ void *Hunk_Alloc( int size, ha_pref preference ) {
+ 	size += sizeof(hunkblock_t);
+ #endif
+ 
+-	// round to cacheline
+-	size = (size+31)&~31;
++	// not to 32: botlib and the faces of a map ask 25000 times for a few bytes
++	size = (size+7)&~7;
+ 
+ 	if ( hunk_low.temp + hunk_high.temp + size > s_hunkTotal ) {
+ #ifdef HUNK_DEBUG
+diff --git a/code/renderercommon/tr_public.h b/code/renderercommon/tr_public.h
+index 21739f9..c44cda8 100644
+--- a/code/renderercommon/tr_public.h
++++ b/code/renderercommon/tr_public.h
+@@ -146,6 +146,7 @@ typedef struct {
+ 	void	(*Cmd_ExecuteText) (int exec_when, const char *text);
+ 
+ 	byte	*(*CM_ClusterPVS)(int cluster);
++	cplane_t *(*CM_Planes)( int *count );
+ 
+ 	// visualization for debugging collision detection
+ 	void	(*CM_DrawDebugSurface)( void (*drawPoly)(int color, int numPoints, float *points) );
+diff --git a/code/renderergl1/tr_bsp.c b/code/renderergl1/tr_bsp.c
+index 64c3738..8393dff 100644
+--- a/code/renderergl1/tr_bsp.c
++++ b/code/renderergl1/tr_bsp.c
+@@ -1557,7 +1557,13 @@ static	void R_LoadPlanes( lump_t *l ) {
+ 	if (l->filelen % sizeof(*in))
+ 		ri.Error (ERR_DROP, "LoadMap: funny lump size in %s",s_worldData.name);
+ 	count = l->filelen / sizeof(*in);
+-	out = ri.Hunk_Alloc ( count*2*sizeof(*out), h_low);	
++	out = ri.CM_Planes( &i );	// cgame loads the collision map first
++	if ( out && i == count && !memcmp( out->normal, in->normal, sizeof( out->normal ) ) && out->dist == in->dist ) {
++		s_worldData.planes = out;
++		s_worldData.numplanes = count;
++		return;
++	}
++	out = ri.Hunk_Alloc ( count*sizeof(*out), h_low);	
+ 	
+ 	s_worldData.planes = out;
+ 	s_worldData.numplanes = count;
