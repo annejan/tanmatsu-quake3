@@ -31,7 +31,10 @@
 
 ## Builds
 
-- 1: first build with the port layer. Not run on the badge yet.
+- 1 (2026-12-19): started on the badge at the first try, q3dm17 with bots from `args.txt`.
+  The human: "it plays !! 6 to 15 FPS". The log: 7.7 to 10.8 frames/s, both cores 97% busy,
+  1.4 MB of PSRAM and 165 KB of internal RAM free, textures 1.9 MB (halved by the low-memory
+  rule). About 40 s from start to the map.
 
 ## Lessons for the skill
 
