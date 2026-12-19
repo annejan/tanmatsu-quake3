@@ -1,0 +1,121 @@
+At the load of a map each curve looked through all surfaces for curves of its
+level of detail group, twice: most of the cache misses of a load. The groups are
+now linked first. The same curves meet in the same order.
+
+diff --git a/code/renderergl1/tr_bsp.c b/code/renderergl1/tr_bsp.c
+index b729ed5..64c3738 100644
+--- a/code/renderergl1/tr_bsp.c
++++ b/code/renderergl1/tr_bsp.c
+@@ -566,6 +566,56 @@ int R_MergedHeightPoints(srfGridMesh_t *grid, int offset) {
+ 	return qfalse;
+ }
+ 
++/*
++=================
++R_GroupGrids
++
++Curves are stitched to curves of the same level of detail group only. Links
++those, in the order of the surfaces, so that each curve need not look through
++all surfaces of the map.
++=================
++*/
++static int	*gridFirst;	// for each surface that is a curve: the first one of its group
++static int	*gridNext;	// and the next one, or -1
++
++static qboolean R_SameGroup( const srfGridMesh_t *a, const srfGridMesh_t *b ) {
++	return a->lodRadius == b->lodRadius && a->lodOrigin[0] == b->lodOrigin[0] &&
++		a->lodOrigin[1] == b->lodOrigin[1] && a->lodOrigin[2] == b->lodOrigin[2];
++}
++
++static void R_GroupGrids( void ) {
++	int		heads[256];	// for each hash value the groups' first curves, chained by gridFirst
++	int		i, h, next, *at;
++
++	gridFirst = ri.Malloc( ( s_worldData.numsurfaces * 2 + 1 ) * sizeof( int ) );
++	gridNext = gridFirst + s_worldData.numsurfaces;
++	Com_Memset( heads, -1, sizeof( heads ) );
++	for ( i = s_worldData.numsurfaces - 1; i >= 0; i-- ) {
++		const srfGridMesh_t *grid = (srfGridMesh_t *) s_worldData.surfaces[i].data;
++		if ( grid->surfaceType != SF_GRID ) {
++			continue;
++		}
++		h = (int)( grid->lodOrigin[0] + grid->lodOrigin[1] * 3 + grid->lodOrigin[2] * 7 ) & 255;
++		for ( at = &heads[h]; *at >= 0; at = &gridFirst[*at] ) {
++			if ( R_SameGroup( grid, (srfGridMesh_t *) s_worldData.surfaces[*at].data ) ) {
++				break;
++			}
++		}
++		gridNext[i] = *at;	// in front of the group, or -1
++		gridFirst[i] = *at >= 0 ? gridFirst[*at] : -1;
++		*at = i;
++	}
++	for ( h = 0; h < 256; h++ ) {
++		for ( i = heads[h]; i >= 0; i = next ) {
++			int j;
++			next = gridFirst[i];
++			for ( j = i; j >= 0; j = gridNext[j] ) {
++				gridFirst[j] = i;
++			}
++		}
++	}
++}
++
+ /*
+ =================
+ R_FixSharedVertexLodError_r
+@@ -575,11 +625,12 @@ NOTE: never sync LoD through grid edges with merged points!
+ FIXME: write generalized version that also avoids cracks between a patch and one that meets half way?
+ =================
+ */
+-void R_FixSharedVertexLodError_r( int start, srfGridMesh_t *grid1 ) {
++void R_FixSharedVertexLodError_r( int start, int grid1num, srfGridMesh_t *grid1 ) {
+ 	int j, k, l, m, n, offset1, offset2, touch;
+ 	srfGridMesh_t *grid2;
+ 
+-	for ( j = start; j < s_worldData.numsurfaces; j++ ) {
++	for ( j = gridFirst[grid1num]; j >= 0; j = gridNext[j] ) {
++		if ( j < start ) continue;
+ 		//
+ 		grid2 = (srfGridMesh_t *) s_worldData.surfaces[j].data;
+ 		// if this surface is not a grid
+@@ -672,7 +723,7 @@ void R_FixSharedVertexLodError_r( int start, srfGridMesh_t *grid1 ) {
+ 		}
+ 		if (touch) {
+ 			grid2->lodFixed = 2;
+-			R_FixSharedVertexLodError_r ( start, grid2 );
++			R_FixSharedVertexLodError_r ( start, j, grid2 );
+ 			//NOTE: this would be correct but makes things really slow
+ 			//grid2->lodFixed = 1;
+ 		}
+@@ -703,7 +754,7 @@ void R_FixSharedVertexLodError( void ) {
+ 		//
+ 		grid1->lodFixed = 2;
+ 		// recursively fix other patches in the same LOD group
+-		R_FixSharedVertexLodError_r( i + 1, grid1);
++		R_FixSharedVertexLodError_r( i + 1, i, grid1);
+ 	}
+ }
+ 
+@@ -1134,7 +1185,7 @@ int R_TryStitchingPatch( int grid1num ) {
+ 
+ 	numstitches = 0;
+ 	grid1 = (srfGridMesh_t *) s_worldData.surfaces[grid1num].data;
+-	for ( j = 0; j < s_worldData.numsurfaces; j++ ) {
++	for ( j = gridFirst[grid1num]; j >= 0; j = gridNext[j] ) {
+ 		//
+ 		grid2 = (srfGridMesh_t *) s_worldData.surfaces[j].data;
+ 		// if this surface is not a grid
+@@ -1280,10 +1331,13 @@ static	void R_LoadSurfaces( lump_t *surfs, lump_t *verts, lump_t *indexLump ) {
+ 	}
+ 
+ #ifdef PATCH_STITCHING
++	R_GroupGrids();
+ 	R_StitchAllPatches();
+ #endif
+ 
+ 	R_FixSharedVertexLodError();
++	ri.Free( gridFirst );
++	gridFirst = NULL;
+ 
+ #ifdef PATCH_STITCHING
+ 	R_MovePatchSurfacesToHunk();
