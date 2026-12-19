@@ -1,0 +1,21 @@
+The hunk's and the zone's size can be set by the build. Upstream's least is
+128 MB and 48 MB; the badge has 32 MB in all.
+
+diff --git a/code/qcommon/common.c b/code/qcommon/common.c
+index d97312c..d83c4e4 100644
+--- a/code/qcommon/common.c
++++ b/code/qcommon/common.c
+@@ -37,9 +37,13 @@ int demo_protocols[] =
+ #define MAX_NUM_ARGVS	50
+ 
+ #define MIN_DEDICATED_COMHUNKMEGS 1
++#ifndef DEF_COMHUNKMEGS
+ #define DEF_COMHUNKMEGS 	128
++#endif
+ #define MIN_COMHUNKMEGS		DEF_COMHUNKMEGS
++#ifndef DEF_COMZONEMEGS
+ #define DEF_COMZONEMEGS		48
++#endif
+ #define DEF_COMHUNKMEGS_S	XSTRING(DEF_COMHUNKMEGS)
+ #define DEF_COMZONEMEGS_S	XSTRING(DEF_COMZONEMEGS)
+ 

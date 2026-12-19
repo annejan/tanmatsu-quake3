@@ -364,7 +364,7 @@ static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
     const attr_t* A2 = &f->attr[st->attr + t->v[2]];
 
     bool    set_up = false, affine = false, slow = false, lit = true, flat = false;
-    plane_t su, sv, lu, lv, col[4];
+    plane_t su = {0}, sv = {0}, lu = {0}, lv = {0}, col[4] = {0};
     float   lod = 0.f;
     const piece_fn* fn = NULL;
     level_t  level = {0};

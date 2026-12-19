@@ -1,0 +1,74 @@
+The video decoder's buffers (2.8 MB) come from the heap when a video starts and
+go back when the hunk is cleared for a map.
+
+diff --git a/code/client/cl_cin.c b/code/client/cl_cin.c
+index 67fb988..eef2b8f 100644
+--- a/code/client/cl_cin.c
++++ b/code/client/cl_cin.c
+@@ -69,14 +69,14 @@ static	long				ROQ_UB_tab[256];
+ static	long				ROQ_UG_tab[256];
+ static	long				ROQ_VG_tab[256];
+ static	long				ROQ_VR_tab[256];
+-static	unsigned short		vq2[256*16*4];
+-static	unsigned short		vq4[256*64*4];
+-static	unsigned short		vq8[256*256*4];
+ 
+ 
+ typedef struct {
+ 	byte				linbuf[DEFAULT_CIN_WIDTH*DEFAULT_CIN_HEIGHT*4*2];
+ 	byte				file[65536];
++	unsigned short		vq2_[256*16*4];
++	unsigned short		vq4_[256*64*4];
++	unsigned short		vq8_[256*256*4];
+ 	short				sqrTable[256];
+ 
+ 	int		mcomp[256];
+@@ -127,7 +127,11 @@ typedef struct {
+ 	long				drawX, drawY;
+ } cin_cache;
+ 
+-static cinematics_t		cin;
++static cinematics_t		*cin_mem;	// 2.8 MB, only while something plays
++#define cin (*cin_mem)
++#define vq2 cin.vq2_
++#define vq4 cin.vq4_
++#define vq8 cin.vq8_
+ static cin_cache		cinTable[MAX_VIDEO_HANDLES];
+ static int				currentHandle = -1;
+ static int				CL_handle = -1;
+@@ -143,6 +147,12 @@ void CIN_CloseAllVideos(void) {
+ 			CIN_StopCinematic(i);
+ 		}
+ 	}
++	for ( i = 0 ; i < MAX_VIDEO_HANDLES ; i++ ) {
++		cinTable[i].buf = NULL;
++		cinTable[i].status = FMV_EOF;
++	}
++	free( cin_mem );
++	cin_mem = NULL;
+ }
+ 
+ 
+@@ -1342,6 +1352,8 @@ e_status CIN_RunCinematic (int handle)
+ 
+ 	if (handle < 0 || handle>= MAX_VIDEO_HANDLES || cinTable[handle].status == FMV_EOF) return FMV_EOF;
+ 
++	if (!cin_mem) return FMV_EOF;
++
+ 	if (cin.currentHandle != handle) {
+ 		currentHandle = handle;
+ 		cin.currentHandle = currentHandle;
+@@ -1427,6 +1439,13 @@ int CIN_PlayCinematic( const char *arg, int x, int y, int w, int h, int systemBi
+ 
+ 	Com_DPrintf("CIN_PlayCinematic( %s )\n", arg);
+ 
++	if ( !cin_mem ) {
++		cin_mem = malloc( sizeof(cinematics_t) );
++		if ( !cin_mem ) {
++			Com_Printf( "No memory to play %s\n", arg );
++			return -1;
++		}
++	}
+ 	Com_Memset(&cin, 0, sizeof(cinematics_t) );
+ 	currentHandle = CIN_HandleForVideo();
+ 

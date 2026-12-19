@@ -1,0 +1,64 @@
+A history of 2048 entities in the client (was 8192) and 64 a snapshot in the
+server (was 256). Shorter lists of internet servers and of their addresses.
+
+diff --git a/code/client/client.h b/code/client/client.h
+index b2954d5..4bfdbc4 100644
+--- a/code/client/client.h
++++ b/code/client/client.h
+@@ -86,7 +86,7 @@ typedef struct {
+ // the parseEntities array must be large enough to hold PACKET_BACKUP frames of
+ // entities, so that when a delta compressed message arives from the server
+ // it can be un-deltad from the original 
+-#define	MAX_PARSE_ENTITIES	( PACKET_BACKUP * MAX_SNAPSHOT_ENTITIES )
++#define	MAX_PARSE_ENTITIES	2048
+ 
+ extern int g_console_field_width;
+ 
+diff --git a/code/qcommon/q_shared.h b/code/qcommon/q_shared.h
+index 1877a42..4c9c28c 100644
+--- a/code/qcommon/q_shared.h
++++ b/code/qcommon/q_shared.h
+@@ -1406,7 +1406,7 @@ typedef enum _flag_status {
+ 
+ 
+ 
+-#define	MAX_GLOBAL_SERVERS				4096
++#define	MAX_GLOBAL_SERVERS				128
+ #define	MAX_OTHER_SERVERS					128
+ #define MAX_PINGREQUESTS					32
+ #define MAX_SERVERSTATUSREQUESTS	16
+diff --git a/code/server/sv_init.c b/code/server/sv_init.c
+index 063b87c..ed7313e 100644
+--- a/code/server/sv_init.c
++++ b/code/server/sv_init.c
+@@ -274,7 +274,7 @@ static void SV_Startup( void ) {
+ 		svs.numSnapshotEntities = sv_maxclients->integer * PACKET_BACKUP * MAX_SNAPSHOT_ENTITIES;
+ 	} else {
+ 		// we don't need nearly as many when playing locally
+-		svs.numSnapshotEntities = sv_maxclients->integer * 4 * MAX_SNAPSHOT_ENTITIES;
++		svs.numSnapshotEntities = sv_maxclients->integer * 4 * 64;
+ 	}
+ 	svs.initialized = qtrue;
+ 
+@@ -352,7 +352,7 @@ void SV_ChangeMaxClients( void ) {
+ 		svs.numSnapshotEntities = sv_maxclients->integer * PACKET_BACKUP * MAX_SNAPSHOT_ENTITIES;
+ 	} else {
+ 		// we don't need nearly as many when playing locally
+-		svs.numSnapshotEntities = sv_maxclients->integer * 4 * MAX_SNAPSHOT_ENTITIES;
++		svs.numSnapshotEntities = sv_maxclients->integer * 4 * 64;
+ 	}
+ }
+ 
+diff --git a/code/server/sv_main.c b/code/server/sv_main.c
+index 88435bf..b64998d 100644
+--- a/code/server/sv_main.c
++++ b/code/server/sv_main.c
+@@ -361,7 +361,7 @@ CONNECTIONLESS COMMANDS
+ */
+ 
+ // This is deliberately quite large to make it more of an effort to DoS
+-#define MAX_BUCKETS			16384
++#define MAX_BUCKETS			256
+ #define MAX_HASHES			1024
+ 
+ static leakyBucket_t buckets[ MAX_BUCKETS ];

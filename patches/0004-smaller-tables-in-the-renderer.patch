@@ -1,0 +1,38 @@
+8192 surfaces a frame, not 65536: the maps need under 4000. 64 KB of commands.
+No edge table for stencil shadows, which softgl does not have.
+
+diff --git a/code/renderergl1/tr_local.h b/code/renderergl1/tr_local.h
+index 678f7b4..79d26e2 100644
+--- a/code/renderergl1/tr_local.h
++++ b/code/renderergl1/tr_local.h
+@@ -786,7 +786,7 @@ void		R_Modellist_f (void);
+ #define	MAX_SKINS				1024
+ 
+ 
+-#define	MAX_DRAWSURFS			0x10000
++#define	MAX_DRAWSURFS			0x2000
+ #define	DRAWSURF_MASK			(MAX_DRAWSURFS-1)
+ 
+ /*
+@@ -1466,7 +1466,7 @@ RENDERER BACK END COMMAND QUEUE
+ =============================================================
+ */
+ 
+-#define	MAX_RENDER_COMMANDS	0x40000
++#define	MAX_RENDER_COMMANDS	0x10000
+ 
+ typedef struct {
+ 	byte	cmds[MAX_RENDER_COMMANDS];
+diff --git a/code/renderergl1/tr_shadows.c b/code/renderergl1/tr_shadows.c
+index 29c5c69..a013722 100644
+--- a/code/renderergl1/tr_shadows.c
++++ b/code/renderergl1/tr_shadows.c
+@@ -39,7 +39,7 @@ typedef struct {
+ 	int		facing;
+ } edgeDef_t;
+ 
+-#define	MAX_EDGE_DEFS	32
++#define	MAX_EDGE_DEFS	1 // softgl has no stencil shadows
+ 
+ static	edgeDef_t	edgeDefs[SHADER_MAX_VERTEXES][MAX_EDGE_DEFS];
+ static	int			numEdgeDefs[SHADER_MAX_VERTEXES];

@@ -40,12 +40,12 @@ typedef struct {
     uint32_t pos, attr, attr1;    // where the batch's vertices begin
 } state_t;
 
-#define MAX_TRIS   24000
-#define MAX_POS    24000
-#define MAX_ATTR   32000
-#define MAX_ATTR1  20000
-#define MAX_STATES 2000
-#define MAX_REFS   60000
+#define MAX_TRIS 12000
+#define MAX_POS 12000
+#define MAX_ATTR 18000
+#define MAX_ATTR1 10000
+#define MAX_STATES 900
+#define MAX_REFS 24000
 
 typedef struct {
     tri_t*   tris;

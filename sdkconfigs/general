@@ -1,0 +1,31 @@
+CONFIG_BOOTLOADER_LOG_LEVEL_ERROR=y
+CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC=y
+CONFIG_BOOTLOADER_CUSTOM_RESERVE_RTC_SIZE=0x100
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_FATFS_LFN_HEAP=y
+CONFIG_SPI_FLASH_DANGEROUS_WRITE_ALLOWED=y
+CONFIG_CUSTOM_CA_LETSENCRYPT_X1=y
+CONFIG_CUSTOM_CA_LETSENCRYPT_X2=y
+CONFIG_ESP_SYSTEM_PANIC_PRINT_HALT=y
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+CONFIG_ESP_TASK_WDT_INIT=n
+CONFIG_ESP_PANIC_HANDLER_IRAM=y
+CONFIG_ESP_DEBUG_STUBS_ENABLE=y
+CONFIG_ESP_WIFI_EXTRA_IRAM_OPT=n
+CONFIG_ESP_WIFI_SLP_IRAM_OPT=n
+CONFIG_BOOTLOADER_REGION_PROTECTION_ENABLE=n
+# The LP RAM is not cacheable: an SD card buffer that malloc puts there
+# fails its DMA (sdmmc error 0x106). Found on the badge with OpenLara.
+# CONFIG_ESP_SYSTEM_ALLOW_RTC_FAST_MEM_AS_HEAP is not set
+
+# Quake III: the engine's arrays and its task's stack in PSRAM
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+CONFIG_FREERTOS_TASK_CREATE_ALLOW_EXT_MEM=y
+# The engine mixes at 22050 Hz, the rate of the game's own sounds
+CONFIG_TPK_AUDIO_SAMPLE_RATE=22050
+# Big files on the card (pak0.pk3 is 479 MB): a fast-seek table that covers
+# them (tanmatsu-quake2: first map load from over 30 s to about 17 s)
+CONFIG_FATFS_FAST_SEEK_BUFFER_SIZE=1024
+# The engine makes many small allocations: only those under 128 bytes go to
+# internal RAM first (tanmatsu-quake2; the default 16384 empties internal RAM)
+CONFIG_SPIRAM_MALLOC_ALWAYSINTERNAL=128

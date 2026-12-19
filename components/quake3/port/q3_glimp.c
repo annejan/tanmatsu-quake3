@@ -4,7 +4,7 @@
 // GLimp_*, in place of code/sdl/sdl_glimp.c and sdl_gamma.c: the renderer's
 // GL functions come from components/softgl.
 
-#include "../ioq3/code/renderergl1/tr_local.h"
+#include "renderergl1/tr_local.h"
 #include "softgl.h"
 
 int qglMajorVersion = 1, qglMinorVersion = 1;

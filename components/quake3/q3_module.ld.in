@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: CC0-1.0
+   Used with ld -r by q3_module.cmake: one section each for the module's
+   variables. .ext_ram.bss.* is what ESP-IDF's linker script puts in PSRAM. */
+SECTIONS
+{
+    .ext_ram.bss.q3_@MODULE@ 0 (NOLOAD) :
+    {
+        q3_@MODULE@_bss_start = .;
+        *(.bss .bss.* .sbss .sbss.* COMMON)
+        . = ALIGN(4);
+        q3_@MODULE@_bss_end = .;
+    }
+    .data.q3_@MODULE@ 0 :
+    {
+        q3_@MODULE@_data_start = .;
+        *(.data .data.* .sdata .sdata.*)
+        . = ALIGN(4);
+        q3_@MODULE@_data_end = .;
+    }
+}

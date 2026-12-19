@@ -1,0 +1,60 @@
+One raw stream, not 129 (16.9 MB): the rest is for voice chat, which is not
+built. 1.5 MB of sound data per com_soundMegs, with every mono sound as ADPCM.
+
+diff --git a/code/client/snd_dma.c b/code/client/snd_dma.c
+index fd2a786..d9dcbe9 100644
+--- a/code/client/snd_dma.c
++++ b/code/client/snd_dma.c
+@@ -69,7 +69,7 @@ int   		s_paintedtime; 		// sample PAIRS
+ 
+ // MAX_SFX may be larger than MAX_SOUNDS because
+ // of custom player sounds
+-#define		MAX_SFX			4096
++#define		MAX_SFX			1024
+ sfx_t		s_knownSfx[MAX_SFX];
+ int			s_numSfx = 0;
+ 
+diff --git a/code/client/snd_local.h b/code/client/snd_local.h
+index 65392e3..df2fd5d 100644
+--- a/code/client/snd_local.h
++++ b/code/client/snd_local.h
+@@ -201,7 +201,7 @@ extern	vec3_t	listener_up;
+ extern	dma_t	dma;
+ 
+ #define	MAX_RAW_SAMPLES	16384
+-#define MAX_RAW_STREAMS (MAX_CLIENTS * 2 + 1)
++#define MAX_RAW_STREAMS 1 // music and cinematics; the others are voice chat
+ extern	portable_samplepair_t s_rawsamples[MAX_RAW_STREAMS][MAX_RAW_SAMPLES];
+ extern	int		s_rawend[MAX_RAW_STREAMS];
+ 
+diff --git a/code/client/snd_mem.c b/code/client/snd_mem.c
+index b692eb5..bc5ad91 100644
+--- a/code/client/snd_mem.c
++++ b/code/client/snd_mem.c
+@@ -32,7 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #include "snd_local.h"
+ #include "snd_codec.h"
+ 
+-#define DEF_COMSOUNDMEGS "8"
++#define DEF_COMSOUNDMEGS "1"
+ 
+ /*
+ ===============================================================================
+@@ -81,7 +81,7 @@ void SND_setup(void) {
+ 
+ 	cv = Cvar_Get( "com_soundMegs", DEF_COMSOUNDMEGS, CVAR_LATCH | CVAR_ARCHIVE );
+ 
+-	scs = (cv->integer*1536);
++	scs = (cv->integer*768);
+ 
+ 	buffer = malloc(scs*sizeof(sndBuffer) );
+ 	// allocate the stack based hunk allocator
+@@ -242,7 +242,7 @@ qboolean S_LoadSound( sfx_t *sfx )
+ 	// manager to do the right thing for us and page
+ 	// sound in as needed
+ 
+-	if( info.channels == 1 && sfx->soundCompressed == qtrue) {
++	if( info.channels == 1 ) { // always ADPCM: a quarter of the memory
+ 		sfx->soundCompressionMethod = 1;
+ 		sfx->soundData = NULL;
+ 		sfx->soundLength = ResampleSfxRaw( samples, info.channels, info.rate, info.width, info.samples, data + info.dataofs );

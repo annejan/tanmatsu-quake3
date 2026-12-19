@@ -1,3 +1,6 @@
 [submodule "components/quake3/ioq3"]
 	path = components/quake3/ioq3
 	url = https://github.com/ioquake/ioq3
+[submodule "port-kit"]
+	path = port-kit
+	url = https://github.com/annejan/tanmatsu-port-kit
