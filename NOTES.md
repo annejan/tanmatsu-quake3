@@ -85,6 +85,10 @@
 - 29913 triangles were dropped in that game. Only `MAX_ATTR` (18000) was full: on 36 maps with
   8 bots, 85874 frames, the most was 20506 attributes, 12748 positions and 6199 vertices with a
   second texture. Limits now 24000, 15000 and 8000, for 40 KB more.
+- 22 = 0.2.0 (release build 2021696 bytes, 31 pages): the human: no key screen with q3key copied, the
+  Wi-Fi message shows, an internet game "played great", single player sounds great, exit works.
+  Benchmark 17.5 fps, 0 triangles dropped. Hosting on the badge: a PC in the same network joined,
+  21 to 24 fps with 3 players, 43 KB of internal RAM and 2.6 MB of PSRAM free.
 - Network, open: servers with sv_pure 1 refuse the client (the game code is linked in, not read
   from pak8.pk3). The search for servers in the own network finds
   none here: the badge reports no send error, a PC in the same Wi-Fi gets its direct getinfo and
