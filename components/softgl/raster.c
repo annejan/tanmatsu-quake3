@@ -49,6 +49,10 @@ INLINE int depth16(float iw) {
 static const float part[SEG + 1] = {0, 1, 1.f / 2, 1.f / 3, 1.f / 4, 1.f / 5, 1.f / 6, 1.f / 7, 1.f / 8,
                                     1.f / 9, 1.f / 10, 1.f / 11, 1.f / 12, 1.f / 13, 1.f / 14, 1.f / 15, 1.f / 16};
 
+// 2^32 / n, for the high half of a product.
+static const int32_t recip[SEG] = {0, 0, 0, 0, 1073741824, 858993459, 715827883, 613566757, 536870912, 477218588,
+                                   429496730, 390451572, 357913941, 330382100, 306783378, 286331153};
+
 // One texture level, ready to read.
 typedef struct {
     const uint16_t* texels;
@@ -66,13 +70,38 @@ INLINE uint32_t fetch(const level_t* l, int32_t u, int32_t v) {
     return l->texels[(((uint32_t)v >> l->vshift) & l->vmask) | (((uint32_t)u >> l->ushift) & l->umask)];
 }
 
+// Four texels, mixed: the pictures of the menus and the status bar. Gives 5 or
+// 6 bits a colour in their places in 0x07e0f81f, or 0..240 in each byte: a, g,
+// b, r from the lowest.
+INLINE uint32_t fetch4(const level_t* l, int32_t u, int32_t v, const int FMT) {
+    const uint32_t  x0 = (uint32_t)u >> 16 & l->umask, x1 = (x0 + 1) & l->umask;
+    const uint16_t* r0 = l->texels + (((uint32_t)v >> l->vshift) & l->vmask);
+    const uint16_t* r1 = l->texels + (((uint32_t)(v + 0x10000) >> l->vshift) & l->vmask);
+    const uint32_t  a = r0[x0], b = r0[x1], c = r1[x0], d = r1[x1];
+    if (FMT == FMT_4444) {
+        if (!(a | b | c | d)) return 0;
+        const uint32_t fx = u >> 12 & 15, fy = v >> 12 & 15;
+        const uint32_t w3 = (fx * fy + 8) >> 4, w1 = fx - w3, w2 = fy - w3, w0 = 16 - fx - w2;
+#define X4(t) ((((t) << 12 | (t)) & 0x0f000f0f) | ((t) & 0xf0) << 12)
+        return X4(a) * w0 + X4(b) * w1 + X4(c) * w2 + X4(d) * w3;
+#undef X4
+    }
+    const uint32_t fx = u >> 11 & 31, fy = v >> 11 & 31;
+    const uint32_t w3 = (fx * fy + 16) >> 5, w1 = fx - w3, w2 = fy - w3, w0 = 32 - fx - w2;
+#define X5(t) (((t) << 16 | (t)) & 0x07e0f81f)
+    return (X5(a) * w0 + X5(b) * w1 + X5(c) * w2 + X5(d) * w3) >> 5 & 0x07e0f81f;
+#undef X5
+}
+
 INLINE uint16_t pack(int r, int g, int b) {  // 0..255
     return (uint16_t)((r & 0xf8) << 8 | (g & 0xfc) << 3 | b >> 3);
 }
 
+enum { HOW_PLAIN, HOW_DITHER, HOW_FILTER };
+
 // The common cases, each a loop of its own. mask: the pixels that show.
 INLINE uint32_t piece(uint16_t* restrict c, uint16_t* restrict z, const uint16_t* zv, uint32_t mask, int n,
-                      const level_t* l, const piece_t* p, const int FMT, const int LIT, const int BLEND, const int ATEST, const int DITHER) {
+                      const level_t* l, const piece_t* p, const int FMT, const int LIT, const int BLEND, const int ATEST, const int HOW) {
     int32_t  u = p->u, v = p->v;
     const int32_t du = p->du, dv = p->dv;
     int32_t  r = p->c[0], g = p->c[1], b = p->c[2], a = p->c[3];
@@ -82,12 +111,21 @@ INLINE uint32_t piece(uint16_t* restrict c, uint16_t* restrict z, const uint16_t
     for (int i = 0; i < n; i++, mask >>= 1) {
         if (mask & 1) {
             int sr, sg, sb, sa = 255;
-            uint32_t t = FMT == FMT_NONE ? 0 : DITHER ? fetch(l, u + ou, v + ov) : fetch(l, u, v);
+            uint32_t t = FMT == FMT_NONE ? 0 : HOW == HOW_FILTER ? fetch4(l, u, v, FMT)
+                       : HOW == HOW_DITHER ? fetch(l, u + ou, v + ov) : fetch(l, u, v);
+            if (FMT == FMT_4444 && BLEND == BL_ALPHA && !(HOW == HOW_FILTER ? t & 0xff : t & 15)) {
+                goto next;  // clear
+            }
             if (FMT == FMT_565 && !LIT && BLEND == BL_OPAQUE) {
                 c[i] = (uint16_t)t;
                 goto next;
             }
-            if (FMT == FMT_565) {
+            if (HOW == HOW_FILTER && FMT == FMT_565) {
+                sr = t >> 8 & 0xf8, sg = t >> 19 & 0xfc, sb = t << 3 & 0xf8;
+            } else if (HOW == HOW_FILTER && FMT == FMT_4444) {
+                sr = t >> 24, sg = t >> 8 & 255, sb = t >> 16 & 255, sa = t & 255;
+                sr += sr >> 4, sg += sg >> 4, sb += sb >> 4, sa += sa >> 4;
+            } else if (FMT == FMT_565) {
                 sr = t >> 8 & 0xf8, sg = t >> 3 & 0xfc, sb = t << 3 & 0xf8;
             } else if (FMT == FMT_4444) {
                 sr = (t >> 12) * 17, sg = (t >> 8 & 15) * 17, sb = (t >> 4 & 15) * 17, sa = (t & 15) * 17;
@@ -121,6 +159,13 @@ INLINE uint32_t piece(uint16_t* restrict c, uint16_t* restrict z, const uint16_t
                     if (b5 > 31) b5 = 31;
                 } else if (BLEND == BL_FILTER) {
                     r5 = r5 * (sr + 1) >> 8, g6 = g6 * (sg + 1) >> 8, b5 = b5 * (sb + 1) >> 8;
+                } else if (BLEND == BL_DARK) {
+                    r5 = r5 * (256 - sr) >> 8, g6 = g6 * (256 - sg) >> 8, b5 = b5 * (256 - sb) >> 8;
+                } else if (BLEND == BL_LIGHT) {
+                    r5 += r5 * (sr + 1) >> 8, g6 += g6 * (sg + 1) >> 8, b5 += b5 * (sb + 1) >> 8;
+                    if (r5 > 31) r5 = 31;
+                    if (g6 > 63) g6 = 63;
+                    if (b5 > 31) b5 = 31;
                 } else {
                     const int k = sa + (sa >> 7), m = 256 - k;
                     r5 = ((sr >> 3) * k + r5 * m) >> 8;
@@ -132,7 +177,7 @@ INLINE uint32_t piece(uint16_t* restrict c, uint16_t* restrict z, const uint16_t
         }
     next:
         u += du, v += dv;
-        if (DITHER) ou ^= xu, ov ^= xv;
+        if (HOW == HOW_DITHER) ou ^= xu, ov ^= xv;
         if (LIT) {
             r += dr, g += dg, b += db;
             if (BLEND == BL_ALPHA || ATEST) {
@@ -145,34 +190,46 @@ INLINE uint32_t piece(uint16_t* restrict c, uint16_t* restrict z, const uint16_t
 
 #define PIECE_ARGS uint16_t *restrict c, uint16_t *restrict z, const uint16_t *zv, uint32_t mask, int n, const level_t *l, const piece_t *p
 typedef uint32_t (*piece_fn)(PIECE_ARGS);
-#define P(name, fmt, lit, blend, atest)                                                                     \
-    static uint32_t name(PIECE_ARGS) { return piece(c, z, zv, mask, n, l, p, fmt, lit, blend, atest, 0); } \
-    static uint32_t name##_d(PIECE_ARGS) { return piece(c, z, zv, mask, n, l, p, fmt, lit, blend, atest, 1); }
+#define P(name, fmt, lit, blend, atest)                                                                              \
+    static uint32_t name(PIECE_ARGS) { return piece(c, z, zv, mask, n, l, p, fmt, lit, blend, atest, HOW_PLAIN); }    \
+    static uint32_t name##_d(PIECE_ARGS) { return piece(c, z, zv, mask, n, l, p, fmt, lit, blend, atest, HOW_DITHER); }
+#define PF(name, fmt, lit, blend, atest) \
+    P(name, fmt, lit, blend, atest)      \
+    static uint32_t name##_f(PIECE_ARGS) { return piece(c, z, zv, mask, n, l, p, fmt, lit, blend, atest, HOW_FILTER); }
 P(p_op_none, FMT_NONE, 1, BL_OPAQUE, AT_NONE)
 P(p_op_565, FMT_565, 0, BL_OPAQUE, AT_NONE)
-P(p_op_565_lit, FMT_565, 1, BL_OPAQUE, AT_NONE)
-P(p_op_4444_lit, FMT_4444, 1, BL_OPAQUE, AT_NONE)
+PF(p_op_565_lit, FMT_565, 1, BL_OPAQUE, AT_NONE)
+PF(p_op_4444_lit, FMT_4444, 1, BL_OPAQUE, AT_NONE)
 P(p_al_none, FMT_NONE, 1, BL_ALPHA, AT_NONE)
-P(p_al_565, FMT_565, 1, BL_ALPHA, AT_NONE)
-P(p_al_4444, FMT_4444, 1, BL_ALPHA, AT_NONE)
+PF(p_al_565, FMT_565, 1, BL_ALPHA, AT_NONE)
+PF(p_al_4444, FMT_4444, 1, BL_ALPHA, AT_NONE)
 P(p_ad_none, FMT_NONE, 1, BL_ADD, AT_NONE)
-P(p_ad_565, FMT_565, 1, BL_ADD, AT_NONE)
-P(p_ad_4444, FMT_4444, 1, BL_ADD, AT_NONE)
+PF(p_ad_565, FMT_565, 1, BL_ADD, AT_NONE)
+PF(p_ad_4444, FMT_4444, 1, BL_ADD, AT_NONE)
 P(p_fi_none, FMT_NONE, 1, BL_FILTER, AT_NONE)
 P(p_fi_565, FMT_565, 1, BL_FILTER, AT_NONE)
 P(p_fi_4444, FMT_4444, 1, BL_FILTER, AT_NONE)
+P(p_da_none, FMT_NONE, 1, BL_DARK, AT_NONE)
+P(p_da_565, FMT_565, 1, BL_DARK, AT_NONE)
+P(p_da_4444, FMT_4444, 1, BL_DARK, AT_NONE)
+P(p_li_none, FMT_NONE, 1, BL_LIGHT, AT_NONE)
+P(p_li_565, FMT_565, 1, BL_LIGHT, AT_NONE)
+P(p_li_4444, FMT_4444, 1, BL_LIGHT, AT_NONE)
 P(p_ge80_4444, FMT_4444, 1, BL_OPAQUE, AT_GE80)
 P(p_gt0_4444, FMT_4444, 1, BL_OPAQUE, AT_GT0)
 
-// [blend][format][dithered]
-#define D(name) {name, name##_d}
-static const piece_fn pieces[4][3][2] = {
-    {D(p_op_none), D(p_op_565_lit), D(p_op_4444_lit)},
-    {D(p_al_none), D(p_al_565), D(p_al_4444)},
-    {D(p_ad_none), D(p_ad_565), D(p_ad_4444)},
+// [blend][format][how]; NULL: piece_slow() does it.
+#define D(name) {name, name##_d, NULL}
+#define DF(name) {name, name##_d, name##_f}
+static const piece_fn pieces[6][3][3] = {
+    {D(p_op_none), DF(p_op_565_lit), DF(p_op_4444_lit)},
+    {D(p_al_none), DF(p_al_565), DF(p_al_4444)},
+    {D(p_ad_none), DF(p_ad_565), DF(p_ad_4444)},
     {D(p_fi_none), D(p_fi_565), D(p_fi_4444)},
+    {D(p_da_none), D(p_da_565), D(p_da_4444)},
+    {D(p_li_none), D(p_li_565), D(p_li_4444)},
 };
-static const piece_fn piece_565[2] = D(p_op_565), piece_ge80[2] = D(p_ge80_4444), piece_gt0[2] = D(p_gt0_4444);
+static const piece_fn piece_565[3] = D(p_op_565), piece_ge80[3] = D(p_ge80_4444), piece_gt0[3] = D(p_gt0_4444);
 
 // Every case, slowly: clamped or filtered textures, a second texture that is
 // not a light map, any blend function.
@@ -245,7 +302,7 @@ typedef struct {
     bool filter, filter1;
 } slow_t;
 
-static void piece_slow(uint16_t* c, uint16_t* z, const uint16_t* zv, uint32_t mask, int n, const state_t* st,
+static __attribute__((noinline)) void piece_slow(uint16_t* c, uint16_t* z, const uint16_t* zv, uint32_t mask, int n, const state_t* st,
                        const piece_t* p, const slow_t* s) {
     for (int i = 0; i < n; i++, mask >>= 1) {
         if (!(mask & 1)) {
@@ -325,10 +382,187 @@ INLINE int32_t colour_fix(float v) {
     return i < 0 ? 0 : i > 0xffffff ? 0xffffff : i;
 }
 
+// What the pixels of a triangle need. Made when the first one shows: most
+// triangles are hidden in most bands.
+typedef struct {
+    plane_t  su, sv, lu, lv, col[4];
+    int32_t  c0[4];     // the colour, when all corners have the same
+    int32_t  dcol[4];   // the colour's change from pixel to pixel
+    int32_t  du, dv;    // the texture's, when affine
+    uint32_t ulimit, vlimit;  // clamped textures: the fast loops read below these
+    level_t  level;
+    float    lod;
+    int      now, max_level, how;
+    bool     ready, affine, flat, light, slow, clamp, filter;
+    const piece_fn* fn;
+} look_t;
+
+INLINE void set_level(look_t* k, const tex_t* t, float w) {
+    // log2 of the area, rounded, halved.
+    int n = ((int)(float_bits(k->lod * w * w * w * 2.f) >> 23) - 127) >> 1;
+    // Texels larger than pixels: take neighbours in turn, as Unreal's software
+    // renderer did, instead of filtering.
+    if (!k->filter) k->how = n < 0 ? HOW_DITHER : HOW_PLAIN;
+    n = n < 0 ? 0 : n > k->max_level ? k->max_level : n;
+    if (n != k->now) {
+        k->now = n;
+        const int lw = t->lw > n ? t->lw - n : 0, lh = t->lh > n ? t->lh - n : 0;
+        k->level.texels = t->data + t->offset[n];
+        k->level.ushift = 16 + n, k->level.umask = (1u << lw) - 1;
+        k->level.vshift = 16 + n - lw, k->level.vmask = ((1u << lh) - 1) << lw;
+    }
+}
+
+static __attribute__((noinline)) void set_up(look_t* k, const frame_t* f, const tri_t* t, const state_t* st,
+                                             const pos_t* P0, const pos_t* P1, const pos_t* P2, float inv) {
+    const float x10 = P1->x - P0->x, y10 = P1->y - P0->y, x20 = P2->x - P0->x, y20 = P2->y - P0->y;
+    const attr_t* A0 = &f->attr[st->attr + t->v[0]];
+    const attr_t* A1 = &f->attr[st->attr + t->v[1]];
+    const attr_t* A2 = &f->attr[st->attr + t->v[2]];
+    const tex_t* const t0 = st->tex0 ? &st->t0 : NULL;
+    const tex_t* const t1 = st->env1 ? &st->t1 : NULL;
+    const bool late_z = st->atest != AT_NONE;
+
+    k->ready = true, k->now = -1, k->how = HOW_PLAIN, k->max_level = 0, k->lod = 0.f;
+    k->clamp = k->filter = false;
+    k->light = st->env1 == ENV_LIGHTMAP;
+    const float w0 = 1.f / P0->iw, w1 = 1.f / P1->iw, w2 = 1.f / P2->iw;
+    float wmin = w0 < w1 ? w0 : w1, wmax = w0 < w1 ? w1 : w0;
+    if (w2 < wmin) wmin = w2;
+    if (w2 > wmax) wmax = w2;
+    k->affine = wmax < wmin * 1.02f;
+    const float k0 = k->affine ? 1.f : P0->iw, k1 = k->affine ? 1.f : P1->iw, k2 = k->affine ? 1.f : P2->iw;
+    if (t0) {
+        const float W = (float)(65536 << t0->lw), H = (float)(65536 << t0->lh);
+        float so = 0.f, to = 0.f;
+        // Pictures without smaller levels (the 2D ones) are filtered.
+        k->filter = !t0->mipped && t0->linear && k->affine;
+        if (t0->clamp) {
+            k->clamp = true;
+            k->ulimit = (65536u << t0->lw) - (k->filter ? 65536 : 0);
+            k->vlimit = (65536u << t0->lh) - (k->filter ? 65536 : 0);
+        } else {
+            so = floorf(fminf(A0->s, fminf(A1->s, A2->s))), to = floorf(fminf(A0->t, fminf(A1->t, A2->t)));
+        }
+        const float s0 = (A0->s - so) * W, s1 = (A1->s - so) * W, s2 = (A2->s - so) * W;
+        const float q0 = (A0->t - to) * H, q1 = (A1->t - to) * H, q2 = (A2->t - to) * H;
+        plane(&k->su, s0 * k0, s1 * k1, s2 * k2, x10, y10, x20, y20, inv);
+        plane(&k->sv, q0 * k0, q1 * k1, q2 * k2, x10, y10, x20, y20, inv);
+        k->du = to_int(k->su.dx), k->dv = to_int(k->sv.dx);
+        // Texels of level 0 in one pixel: their area in the texture
+        // over that on the screen, which goes with w to the third.
+        const float ta = ((s1 - s0) * (q2 - q0) - (s2 - s0) * (q1 - q0)) * (1.f / 4294967296.f);
+        k->lod = fabsf(ta * inv) * (P0->iw * P1->iw * P2->iw);
+        k->max_level = t0->mipped ? t0->levels - 1 : 0;
+        if (k->filter) k->how = HOW_FILTER;
+        set_level(k, t0, w0);  // an affine triangle keeps it
+    } else {
+        k->su = k->sv = (plane_t){0}, k->du = k->dv = 0;
+    }
+    if (t1) {
+        const float W = (float)(65536 << t1->lw), H = (float)(65536 << t1->lh);
+        const attr1_t* B0 = &f->attr1[st->attr1 + t->v[0]];
+        const attr1_t* B1 = &f->attr1[st->attr1 + t->v[1]];
+        const attr1_t* B2 = &f->attr1[st->attr1 + t->v[2]];
+        float so = 0.f, to = 0.f;
+        if (!t1->clamp) {
+            so = floorf(fminf(B0->s, fminf(B1->s, B2->s))), to = floorf(fminf(B0->t, fminf(B1->t, B2->t)));
+        }
+        plane(&k->lu, (B0->s - so) * W * k0, (B1->s - so) * W * k1, (B2->s - so) * W * k2, x10, y10, x20, y20, inv);
+        plane(&k->lv, (B0->t - to) * H * k0, (B1->t - to) * H * k1, (B2->t - to) * H * k2, x10, y10, x20, y20, inv);
+    }
+    k->flat = A0->rgba == A1->rgba && A1->rgba == A2->rgba;
+    for (int i = 0; i < 4; i++) {
+        const int s = i * 8;
+        k->c0[i] = (int32_t)(A0->rgba >> s & 255) << 16;
+        if (k->flat) {
+            k->dcol[i] = 0;
+            k->col[i]  = (plane_t){(float)(A0->rgba >> s & 255), 0.f, 0.f};
+        } else {
+            plane(&k->col[i], (float)(A0->rgba >> s & 255), (float)(A1->rgba >> s & 255),
+                  (float)(A2->rgba >> s & 255), x10, y10, x20, y20, inv);
+            k->dcol[i] = to_int(k->col[i].dx * 65536.f);
+        }
+    }
+    k->slow = st->blend == BL_GENERIC || st->env1 > ENV_LIGHTMAP ||
+              (late_z && (st->blend != BL_OPAQUE || !t0 || t0->fmt != FMT_4444 || st->atest == AT_LT80 || k->filter));
+    if (k->slow) {
+        return;
+    }
+    if (late_z) {
+        k->fn = st->atest == AT_GE80 ? piece_ge80 : piece_gt0;
+    } else if (k->flat && A0->rgba == 0xffffffffu && !k->light && st->blend == BL_OPAQUE && t0 && t0->fmt == FMT_565 && !k->filter) {
+        k->fn = piece_565;
+    } else {
+        k->fn = pieces[st->blend][t0 ? t0->fmt : 0];
+        if (k->filter && !k->fn[HOW_FILTER]) k->slow = true;
+    }
+}
+
+// One piece of a triangle that no fast loop can draw. dx, dy: its first
+// pixel's place from the first corner; iw: 1/w over the triangle.
+static __attribute__((noinline)) void draw_slow(uint16_t* c, uint16_t* z, const uint16_t* zv, uint32_t mask, int n,
+                                                const state_t* st, const look_t* k, const plane_t* iw, float dx, float dy) {
+    piece_t p = {0};
+    slow_t  sl = {.level = k->now < 0 ? 0 : k->now, .filter = k->filter};
+    int32_t end[2][8] = {0};
+    for (int e = 0; e < 2; e++) {
+        const float x = dx + (e ? n - 1 : 0);
+#define AT(pl) ((pl).v + dy * (pl).dy + x * (pl).dx)
+        const float w = k->affine ? 1.f : 1.f / AT(*iw);
+        for (int i = 0; i < 4; i++) end[e][i] = colour_fix(AT(k->col[i]));
+        if (st->tex0) end[e][4] = to_int(AT(k->su) * w), end[e][5] = to_int(AT(k->sv) * w);
+        if (st->env1) end[e][6] = to_int(AT(k->lu) * w), end[e][7] = to_int(AT(k->lv) * w);
+#undef AT
+        if (k->light) light_at(&st->t1, end[e][6], end[e][7], end[e]);
+    }
+    const float part_of = part[n - 1];
+#define STEP(i) to_int((float)(end[1][i] - end[0][i]) * part_of)
+    for (int i = 0; i < 4; i++) p.c[i] = end[0][i], p.dc[i] = STEP(i);
+    p.u = end[0][4], p.v = end[0][5], p.du = STEP(4), p.dv = STEP(5);
+    sl.u1 = end[0][6], sl.v1 = end[0][7], sl.du1 = STEP(6), sl.dv1 = STEP(7);
+#undef STEP
+    piece_slow(c, z, zv, mask, n, st, &p, &sl);
+}
+
+INLINE int depth_raw(float iw) { return (int32_t)(float_bits(iw) - DEPTH_BIAS) >> 11; }
+
+// The depth test of a piece: the pixels that show. Writes the depth, or with
+// late the new values to zv for the pixel loop to write.
+INLINE uint32_t depth_test(uint16_t* restrict z, uint16_t* restrict zv, int n, float d, float dd, const bool test,
+                           const bool equal, const bool write, const bool late) {
+    const int first = depth_raw(d), last = depth_raw(d + dd * (float)(n - 1));
+    uint32_t  m = 0;
+    if (test && !equal && !late && (uint32_t)first <= 0xffff && (uint32_t)last <= 0xffff) {
+        // The usual case. 1/w is linear: no value between the ends is out of range.
+        if (write) {
+            for (int i = 0; i < n; i++, d += dd) {
+                const int v = depth_raw(d);
+                if (v >= z[i]) z[i] = (uint16_t)v, m |= 1u << i;
+            }
+        } else {
+            for (int i = 0; i < n; i++, d += dd) m |= (uint32_t)(depth_raw(d) >= z[i]) << i;
+        }
+        return m;
+    }
+    if ((first <= 0 && last <= 0) || (first >= 0xffff && last >= 0xffff)) {
+        const uint16_t v = first <= 0 ? 0 : 0xffff;
+        for (int i = 0; i < n; i++) zv[i] = v;
+    } else {
+        for (int i = 0; i < n; i++, d += dd) zv[i] = (uint16_t)depth16(d);
+    }
+    for (int i = 0; i < n; i++) m |= (uint32_t)(!test || (equal ? zv[i] == z[i] : zv[i] >= z[i])) << i;
+    if (write && !late) {
+        for (int i = 0; i < n; i++) if (m >> i & 1) z[i] = zv[i];
+    }
+    return m;
+}
+
 static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, int y0, int y1, const band_t* band) {
     const pos_t* P0 = &f->pos[st->pos + t->v[0]];
     const pos_t* P1 = &f->pos[st->pos + t->v[1]];
     const pos_t* P2 = &f->pos[st->pos + t->v[2]];
+    const int band_y = y0;
     if (y0 < st->sy0) y0 = st->sy0;
     if (y1 > st->sy1) y1 = st->sy1;
 
@@ -337,7 +571,8 @@ static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
     if (b->y < a->y) q = a, a = b, b = q;
     if (c->y < b->y) q = b, b = c, c = q;
     if (b->y < a->y) q = a, a = b, b = q;
-    int top = ceil_int(a->y - .5f), mid = ceil_int(b->y - .5f), bottom = ceil_int(c->y - .5f);
+    int top = ceil_int(a->y - .5f), bottom = ceil_int(c->y - .5f);
+    const int mid = ceil_int(b->y - .5f);
     if (top < y0) top = y0;
     if (bottom > y1) bottom = y1;
     if (top >= bottom) {
@@ -355,225 +590,155 @@ static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
     const float ab = b->y > a->y ? (b->x - a->x) / (b->y - a->y) : 0.f;
     const float bc = c->y > b->y ? (c->x - b->x) / (c->y - b->y) : 0.f;
     const bool  mid_right = (b->x - a->x) * (c->y - a->y) > (c->x - a->x) * (b->y - a->y);
+    const float ax = a->x, ay = a->y, bx = b->x, by = b->y, px = P0->x - .5f, py = P0->y;
 
     plane_t iw;
     plane(&iw, P0->iw, P1->iw, P2->iw, x10, y10, x20, y20, inv);
 
-    const attr_t* A0 = &f->attr[st->attr + t->v[0]];
-    const attr_t* A1 = &f->attr[st->attr + t->v[1]];
-    const attr_t* A2 = &f->attr[st->attr + t->v[2]];
-
-    bool    set_up = false, affine = false, slow = false, lit = true, flat = false;
-    plane_t su = {0}, sv = {0}, lu = {0}, lv = {0}, col[4] = {0};
-    float   lod = 0.f;
-    const piece_fn* fn = NULL;
-    level_t  level = {0};
-    int      now = -1;
-    int      max_level = 0;
-    slow_t   sl = {0};
+    look_t k;
+    k.ready = false;
     uint32_t pixels = 0;
     const tex_t* const t0 = st->tex0 ? &st->t0 : NULL;
-    const tex_t* const t1 = st->env1 ? &st->t1 : NULL;
-    const bool late_z = st->atest != AT_NONE;
+    const tex_t* const t1 = &st->t1;
+    // The state, where writes of pixels can't change it.
+    const bool  ztest = st->ztest, zequal = st->zequal, zwrite = st->zwrite, late_z = st->atest != AT_NONE;
+    const bool  depth = ztest || zwrite;
+    const float zscale = st->zscale, dd = iw.dx * zscale;
+    const int   sx0 = st->sx0, sx1 = st->sx1;
+    const int   pitch = sgl_w;
+    uint16_t*   crow = band->colour + (top - band_y) * pitch;
+    uint16_t*   zrow = band->depth + (top - band_y) * pitch;
 
-    for (int y = top; y < bottom; y++) {
+    for (int y = top; y < bottom; y++, crow += pitch, zrow += pitch) {
         const float yc = y + .5f;
-        const float xl = a->x + (yc - a->y) * ac;
-        const float xs = y < mid ? a->x + (yc - a->y) * ab : b->x + (yc - b->y) * bc;
+        const float xl = ax + (yc - ay) * ac;
+        const float xs = y < mid ? ax + (yc - ay) * ab : bx + (yc - by) * bc;
         int x0 = ceil_int((mid_right ? xl : xs) - .5f), x1 = ceil_int((mid_right ? xs : xl) - .5f);
-        if (x0 < st->sx0) x0 = st->sx0;
-        if (x1 > st->sx1) x1 = st->sx1;
+        if (x0 < sx0) x0 = sx0;
+        if (x1 > sx1) x1 = sx1;
         if (x0 >= x1) {
             continue;
         }
-        uint16_t* const crow = band->colour + (y - y0) * sgl_w;
-        uint16_t* const zrow = band->depth + (y - y0) * sgl_w;
-        (void)crow;
-        const float dy = yc - P0->y;
+        const float dy = yc - py;
         const float iw_row = iw.v + dy * iw.dy;
-        bool    have_end = false;
-        int32_t eu = 0, ev = 0, elu = 0, elv = 0, ec[4];
+        bool    have_row = false, have_end = false;
+        float   su = 0.f, sv = 0.f, lu = 0.f, lv = 0.f, w = 1.f;
+        piece_t p;
+        int32_t eu = 0, ev = 0, ec[4];
 
         for (int x = x0; x < x1; x += SEG) {
-            const int n = x1 - x < SEG ? x1 - x : SEG;
-            const float dx = x + .5f - P0->x;
-            uint32_t mask = (1u << n) - 1;
-            uint16_t zv[SEG];
-            if (st->ztest || st->zwrite) {
-                uint16_t* z = zrow + x;
-                float d = (iw_row + dx * iw.dx) * st->zscale;
-                const float dd = iw.dx * st->zscale;
-                uint32_t m = 0;
-                if (!st->ztest) {
-                    for (int i = 0; i < n; i++, d += dd) zv[i] = depth16(d);
-                    m = mask;
-                } else if (st->zequal) {
-                    for (int i = 0; i < n; i++, d += dd) {
-                        zv[i] = depth16(d);
-                        m |= (uint32_t)(zv[i] == z[i]) << i;
-                    }
-                } else {
-                    for (int i = 0; i < n; i++, d += dd) {
-                        const int v = depth16(d);
-                        if (v >= z[i]) {
-                            m |= 1u << i;
-                            if (st->zwrite && !late_z) z[i] = v;
-                        }
-                        zv[i] = v;
-                    }
-                }
-                if (!m) {
+            const int   n = x1 - x < SEG ? x1 - x : SEG;
+            const float dx = (float)x - px;
+            uint32_t    mask = (1u << n) - 1;
+            uint16_t    zv[SEG];
+            if (depth) {
+                const float d = (iw_row + dx * iw.dx) * zscale;
+                mask = depth_test(zrow + x, zv, n, d, dd, ztest, zequal, zwrite, late_z);
+                if (!mask) {
                     have_end = false;
                     continue;
                 }
-                if (st->zwrite && !late_z && (!st->ztest || st->zequal)) {
-                    for (int i = 0; i < n; i++) if (m >> i & 1) z[i] = zv[i];
-                }
-                mask = m;
             }
             pixels += __builtin_popcount(mask);
 
-            if (!set_up) {  // only now: most triangles are hidden
-                set_up = true;
-                const float w0 = 1.f / P0->iw, w1 = 1.f / P1->iw, w2 = 1.f / P2->iw;
-                float wmin = w0 < w1 ? w0 : w1, wmax = w0 < w1 ? w1 : w0;
-                if (w2 < wmin) wmin = w2;
-                if (w2 > wmax) wmax = w2;
-                affine = wmax < wmin * 1.02f;
-                const float k0 = affine ? 1.f : P0->iw, k1 = affine ? 1.f : P1->iw, k2 = affine ? 1.f : P2->iw;
-                bool clamp0 = false;
-                if (t0) {
-                    const float W = (float)(65536 << t0->lw), H = (float)(65536 << t0->lh);
-                    float smin = fminf(A0->s, fminf(A1->s, A2->s)), tmin = fminf(A0->t, fminf(A1->t, A2->t));
-                    float so = 0.f, to = 0.f;
-                    if (t0->clamp) {
-                        const float smax = fmaxf(A0->s, fmaxf(A1->s, A2->s)), tmax = fmaxf(A0->t, fmaxf(A1->t, A2->t));
-                        clamp0 = smin < 0.f || tmin < 0.f || smax > 1.f || tmax > 1.f;
-                    } else {
-                        so = floorf(smin), to = floorf(tmin);
-                    }
-                    const float s0 = (A0->s - so) * W, s1 = (A1->s - so) * W, s2 = (A2->s - so) * W;
-                    const float q0 = (A0->t - to) * H, q1 = (A1->t - to) * H, q2 = (A2->t - to) * H;
-                    plane(&su, s0 * k0, s1 * k1, s2 * k2, x10, y10, x20, y20, inv);
-                    plane(&sv, q0 * k0, q1 * k1, q2 * k2, x10, y10, x20, y20, inv);
-                    // Texels of level 0 in one pixel: their area in the texture
-                    // over that on the screen, which goes with w to the third.
-                    const float ta = ((s1 - s0) * (q2 - q0) - (s2 - s0) * (q1 - q0)) * (1.f / 4294967296.f);
-                    lod = fabsf(ta * inv) * (P0->iw * P1->iw * P2->iw);
-                    max_level = t0->mipped ? t0->levels - 1 : 0;
-                }
-                if (t1) {
-                    const float W = (float)(65536 << t1->lw), H = (float)(65536 << t1->lh);
-                    const attr1_t* B0 = &f->attr1[st->attr1 + t->v[0]];
-                    const attr1_t* B1 = &f->attr1[st->attr1 + t->v[1]];
-                    const attr1_t* B2 = &f->attr1[st->attr1 + t->v[2]];
-                    float so = 0.f, to = 0.f;
-                    if (!t1->clamp) {
-                        so = floorf(fminf(B0->s, fminf(B1->s, B2->s))), to = floorf(fminf(B0->t, fminf(B1->t, B2->t)));
-                    }
-                    plane(&lu, (B0->s - so) * W * k0, (B1->s - so) * W * k1, (B2->s - so) * W * k2, x10, y10, x20, y20, inv);
-                    plane(&lv, (B0->t - to) * H * k0, (B1->t - to) * H * k1, (B2->t - to) * H * k2, x10, y10, x20, y20, inv);
-                }
-                flat = A0->rgba == A1->rgba && A1->rgba == A2->rgba;
-                for (int i = 0; i < 4; i++) {
-                    const int s = i * 8;
-                    if (flat) {
-                        col[i] = (plane_t){(float)(A0->rgba >> s & 255), 0.f, 0.f};
-                    } else {
-                        plane(&col[i], (float)(A0->rgba >> s & 255), (float)(A1->rgba >> s & 255),
-                              (float)(A2->rgba >> s & 255), x10, y10, x20, y20, inv);
-                    }
-                }
-                lit = !(flat && A0->rgba == 0xffffffffu && st->env1 != ENV_LIGHTMAP);
-                // Pictures without smaller levels (the 2D ones) are filtered.
-                sl.filter = t0 && !t0->mipped && t0->linear && affine;
-                sl.filter1 = false;
-                slow = st->blend == BL_GENERIC || st->env1 > ENV_LIGHTMAP || clamp0 || sl.filter ||
-                       (late_z && (st->blend != BL_OPAQUE || !t0 || t0->fmt != FMT_4444 || st->atest == AT_LT80));
-                if (late_z) {
-                    fn = st->atest == AT_GE80 ? piece_ge80 : piece_gt0;
-                    lit = true;
-                } else if (!slow) {
-                    if (!lit && st->blend == BL_OPAQUE && t0 && t0->fmt == FMT_565) {
-                        fn = piece_565;
-                    } else {
-                        fn  = pieces[st->blend][t0 ? t0->fmt : 0];
-                        lit = true;
-                    }
-                }
+            if (!k.ready) {
+                set_up(&k, f, t, st, P0, P1, P2, inv);
+            }
+            uint16_t* const zlate = late_z && zwrite ? zrow + x : NULL;
+            if (k.slow) {
+                draw_slow(crow + x, zlate, zv, mask, n, st, &k, &iw, dx, dy);
+                continue;
+            }
+            if (!have_row) {
+                have_row = true;
+                if (t0) su = k.su.v + dy * k.su.dy, sv = k.sv.v + dy * k.sv.dy;
+                if (k.light) lu = k.lu.v + dy * k.lu.dy, lv = k.lv.v + dy * k.lv.dy;
             }
 
-            // This piece's first pixel, unless the last piece ended there.
-            piece_t p;
-            float w = 1.f;
             const bool more = n == SEG && x + SEG < x1;
             const int  steps = more ? SEG : n - 1;
-#define AT(pl, ddx) ((pl).v + dy * (pl).dy + (ddx) * (pl).dx)
-#define ENDS(ddx, U, V, LU, LV, C)                                                   \
-    do {                                                                            \
-        if (!affine) w = 1.f / AT(iw, ddx);                                         \
-        if (t0) U = to_int(AT(su, ddx) * w), V = to_int(AT(sv, ddx) * w);           \
-        if (lit || slow) for (int i = 0; i < 4; i++) C[i] = colour_fix(AT(col[i], ddx)); \
-        if (t1) {                                                                   \
-            LU = to_int(AT(lu, ddx) * w), LV = to_int(AT(lv, ddx) * w);             \
-            if (st->env1 == ENV_LIGHTMAP) light_at(t1, LU, LV, C);                  \
-        }                                                                           \
+
+// The light at a pixel: the light map there times the colour.
+#define LIGHT(ddx, W, C)                                                                                   \
+    do {                                                                                                   \
+        if (k.flat) memcpy(C, k.c0, sizeof k.c0);                                                          \
+        else for (int i = 0; i < 4; i++) C[i] = colour_fix(k.col[i].v + dy * k.col[i].dy + (ddx) * k.col[i].dx); \
+        light_at(t1, to_int((lu + (ddx) * k.lu.dx) * (W)), to_int((lv + (ddx) * k.lv.dx) * (W)), C);          \
     } while (0)
-            int32_t ulu = 0, ulv = 0;
+
+            // The piece's first pixel, unless the last piece ended there.
             if (have_end) {
-                p.u = eu, p.v = ev, ulu = elu, ulv = elv;
-                memcpy(p.c, ec, sizeof p.c);
+                p.u = eu, p.v = ev;
+                if (k.light) memcpy(p.c, ec, sizeof p.c);
             } else {
-                p.u = p.v = 0;
-                ENDS(dx, p.u, p.v, ulu, ulv, p.c);
+                if (!k.affine) w = 1.f / (iw_row + dx * iw.dx);
+                if (t0) p.u = to_int((su + dx * k.su.dx) * w), p.v = to_int((sv + dx * k.sv.dx) * w);
+                if (k.light) LIGHT(dx, w, p.c);
             }
-            have_end = more;
-            if (steps) {
-                ENDS(dx + steps, eu, ev, elu, elv, ec);
-                const float k = part[steps];
-                if (more) {
-                    p.du = (eu - p.u) >> 4, p.dv = (ev - p.v) >> 4;
-                    if (lit || slow) for (int i = 0; i < 4; i++) p.dc[i] = (ec[i] - p.c[i]) >> 4;
+            if (!k.light) {
+                // Linear on the screen; the centre of a pixel is never outside.
+                if (k.flat) {
+                    memcpy(p.c, k.c0, sizeof p.c);
                 } else {
-                    p.du = to_int((float)(eu - p.u) * k), p.dv = to_int((float)(ev - p.v) * k);
-                    if (lit || slow) for (int i = 0; i < 4; i++) p.dc[i] = to_int((float)(ec[i] - p.c[i]) * k);
+                    for (int i = 0; i < 4; i++) p.c[i] = colour_fix(k.col[i].v + dy * k.col[i].dy + dx * k.col[i].dx);
                 }
-                sl.du1 = to_int((float)(elu - ulu) * k), sl.dv1 = to_int((float)(elv - ulv) * k);
-            } else {
-                p.du = p.dv = sl.du1 = sl.dv1 = 0;
-                memset(p.dc, 0, sizeof p.dc);
+                memcpy(p.dc, k.dcol, sizeof p.dc);
             }
-            int dither = 0;
+            // Its last pixel, or the first one of the next piece. A short
+            // piece goes on as it starts, with the light of its first pixel.
+            have_end = more;
+            if (steps < 4) {
+                if (k.affine || !t0) {
+                    p.du = k.du, p.dv = k.dv;
+                } else {
+                    p.du = to_int((k.su.dx - (float)p.u * iw.dx) * w), p.dv = to_int((k.sv.dx - (float)p.v * iw.dx) * w);
+                }
+                if (k.light) memset(p.dc, 0, sizeof p.dc);
+            } else {
+                const float ex = dx + (float)steps;
+                if (!k.affine) w = 1.f / (iw_row + ex * iw.dx);
+                if (k.affine || !t0) {
+                    p.du = k.du, p.dv = k.dv;
+                    eu = p.u + k.du * SEG, ev = p.v + k.dv * SEG;
+                } else {
+                    eu = to_int((su + ex * k.su.dx) * w), ev = to_int((sv + ex * k.sv.dx) * w);
+                    if (more) {
+                        p.du = (eu - p.u) >> 4, p.dv = (ev - p.v) >> 4;
+                    } else {
+                        p.du = to_int((float)(eu - p.u) * part[steps]), p.dv = to_int((float)(ev - p.v) * part[steps]);
+                    }
+                }
+                if (k.light) {
+                    LIGHT(ex, w, ec);
+                    if (more) {
+                        for (int i = 0; i < 4; i++) p.dc[i] = (ec[i] - p.c[i]) >> 4;
+                    } else {
+                        for (int i = 0; i < 4; i++) p.dc[i] = (int32_t)((int64_t)(ec[i] - p.c[i]) * recip[steps] >> 32);
+                    }
+                }
+            }
+#undef LIGHT
             if (t0) {
-                const float W = affine ? 1.f / P0->iw : w;
-                // log2 of the area, rounded, halved.
-                int lv0 = ((int)(float_bits(lod * W * W * W * 2.f) >> 23) - 127) >> 1;
-                if (lv0 < 0) {
-                    // Texels larger than pixels: take neighbours in turn, as
-                    // Unreal's software renderer did, instead of filtering.
+                if (!k.affine) set_level(&k, t0, w);
+                const int32_t bias = k.filter ? 0x8000 : 0;
+                if (k.clamp) {
+                    const int32_t u = p.u - bias, v = p.v - bias;
+                    if ((uint32_t)u >= k.ulimit || (uint32_t)(u + p.du * (n - 1)) >= k.ulimit ||
+                        (uint32_t)v >= k.vlimit || (uint32_t)(v + p.dv * (n - 1)) >= k.vlimit) {
+                        draw_slow(crow + x, zlate, zv, mask, n, st, &k, &iw, dx, dy);
+                        continue;
+                    }
+                }
+                if (k.filter) {
+                    p.u -= bias, p.v -= bias;
+                } else if (k.how == HOW_DITHER) {
                     static const int32_t du[2][2] = {{-0x4000, 0}, {0x4000, -0x8000}};
                     static const int32_t dv[2][2] = {{-0x8000, 0x4000}, {0, -0x4000}};
-                    dither = 1;
                     p.ou = du[y & 1][x & 1], p.xu = p.ou ^ du[y & 1][~x & 1];
                     p.ov = dv[y & 1][x & 1], p.xv = p.ov ^ dv[y & 1][~x & 1];
                 }
-                {
-                    lv0 = lv0 < 0 ? 0 : lv0 > max_level ? max_level : lv0;
-                }
-                if (lv0 != now) {
-                    now = lv0;
-                    const int lw = t0->lw > now ? t0->lw - now : 0, lh = t0->lh > now ? t0->lh - now : 0;
-                    level.texels = t0->data + t0->offset[now];
-                    level.ushift = 16 + now, level.umask = (1u << lw) - 1;
-                    level.vshift = 16 + now - lw, level.vmask = ((1u << lh) - 1) << lw;
-                }
             }
-            if (slow) {
-                sl.u1 = ulu, sl.v1 = ulv, sl.level = now < 0 ? 0 : now, sl.level1 = 0;
-                piece_slow(crow + x, late_z && st->zwrite ? zrow + x : NULL, zv, mask, n, st, &p, &sl);
-            } else {
-                fn[dither](crow + x, late_z && st->zwrite ? zrow + x : NULL, zv, mask, n, &level, &p);
-            }
+            k.fn[k.how](crow + x, zlate, zv, mask, n, &k.level, &p);
         }
     }
     return pixels;

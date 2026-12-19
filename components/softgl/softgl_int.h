@@ -23,7 +23,7 @@ typedef struct { float s, t; uint32_t rgba; } attr_t;
 typedef struct { float s, t; } attr1_t;
 typedef struct { uint16_t v[3], state; uint8_t band0, band1; } tri_t;
 
-enum { BL_OPAQUE, BL_ALPHA, BL_ADD, BL_FILTER, BL_GENERIC };
+enum { BL_OPAQUE, BL_ALPHA, BL_ADD, BL_FILTER, BL_DARK, BL_LIGHT, BL_GENERIC };
 enum { AT_NONE, AT_GT0, AT_LT80, AT_GE80 };
 enum { ENV_OFF, ENV_LIGHTMAP, ENV_MODULATE, ENV_ADD, ENV_REPLACE, ENV_DECAL };
 enum { CMD_TRIS, CMD_CLEAR };
@@ -42,7 +42,7 @@ typedef struct {
 } state_t;
 
 #define MAX_TRIS 12000
-#define MAX_POS 12000
+#define MAX_POS 18000
 #define MAX_ATTR 18000
 #define MAX_ATTR1 10000
 #define MAX_STATES 900

@@ -11,6 +11,7 @@
 #include <semaphore.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include "softgl.h"
 
 static sem_t kicked, done;
@@ -40,6 +41,11 @@ void sgl_plat_free(void *p) { free(p); }
 bool sgl_plat_low(int level) {
     const char *e = getenv("SGL_TEX_KB");
     return e && (int)(sgl_stats.tex_bytes / 1024) > atoi(e) - (level == 1 ? 2000 : 1000);
+}
+uint32_t sgl_plat_us(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (uint32_t)(t.tv_sec * 1000000LL + t.tv_nsec / 1000);
 }
 void sgl_plat_kick(void) {
     if (two < 0) {

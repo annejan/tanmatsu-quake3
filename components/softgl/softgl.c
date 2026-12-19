@@ -395,6 +395,8 @@ static bool state_of(state_t* s, bool tc0, bool tc1) {
         if (a == GL_ONE && b == GL_ONE) s->blend = BL_ADD;
         if (a == GL_SRC_ALPHA && b == GL_ONE_MINUS_SRC_ALPHA) s->blend = BL_ALPHA;
         if ((a == GL_DST_COLOR && b == GL_ZERO) || (a == GL_ZERO && b == GL_SRC_COLOR)) s->blend = BL_FILTER;
+        if (a == GL_ZERO && b == GL_ONE_MINUS_SRC_COLOR) s->blend = BL_DARK;
+        if (a == GL_DST_COLOR && b == GL_ONE) s->blend = BL_LIGHT;
         if (a == GL_ZERO && b == GL_ONE) return false;
     }
     s->atest = !gl.alpha_test ? AT_NONE : gl.alpha_func == GL_GREATER ? AT_GT0 : gl.alpha_func == GL_LESS ? AT_LT80 : AT_GE80;
@@ -734,11 +736,16 @@ static void start_frame(frame_t* f) {
 }
 
 void sgl_work(int worker) {
-    const int n = (sgl_h + SGL_BAND_ROWS - 1) / SGL_BAND_ROWS;
+    const int      n  = (sgl_h + SGL_BAND_ROWS - 1) / SGL_BAND_ROWS;
+    uint32_t       t0 = sgl_plat_us();
     for (;;) {
         const int b = atomic_fetch_add(&next_band, 1);
         if (b >= n) return;
         atomic_fetch_add(&pixel_count, sgl_draw_band(drawing, b, &bands[worker]));
+        if (worker == 1) {  // before the last band is reported
+            const uint32_t t1 = sgl_plat_us();
+            sgl_stats.us_raster += t1 - t0, t0 = t1;
+        }
         if (atomic_fetch_sub(&bands_left, 1) == 1) sgl_plat_done();
     }
 }
@@ -755,8 +762,12 @@ static void hand_over(frame_t* f) {
 
 void sgl_finish(void) {
     if (in_flight) {
+        const uint32_t t0 = sgl_plat_us();
         sgl_work(0);  // this core helps
+        const uint32_t t1 = sgl_plat_us();
         sgl_plat_wait();
+        sgl_stats.us_help += t1 - t0, sgl_stats.us_wait += sgl_plat_us() - t1;
+        sgl_stats.frames++;
         in_flight = false;
         sgl_stats.tris = drawing->ntris, sgl_stats.verts = drawing->nattr, sgl_stats.states = drawing->nstates;
         sgl_stats.pixels = atomic_load(&pixel_count);

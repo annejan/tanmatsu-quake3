@@ -72,8 +72,9 @@ static esp_err_t mount_sd_card(void) {
     return err;
 }
 
-// With /sd/quake3/profile.on on the card, not empty, the engine task is
-// sampled and the last minute before leaving goes to PROFILE_FILE, for
+// With /sd/quake3/profile.on on the card, not empty, a task is sampled: the
+// rasteriser on core 1 when the file begins with 1, or else the engine.
+// The last minute before leaving goes to PROFILE_FILE, for
 // port-kit/tools/profile_report.py.
 #define PROFILE_TRIGGER DATA_DIR "/profile.on"
 #define PROFILE_FILE    DATA_DIR "/profile.bin"
@@ -289,6 +290,17 @@ static void heartbeat(void) {
         ESP_LOGI(TAG, "last frame: %d triangles, %d vertices, %d states, %d dropped, %d pixels; textures %d KB, %d failed",
                  (int)g.tris, (int)g.verts, (int)g.states, (int)g.dropped, (int)g.pixels, (int)(g.tex_bytes / 1024),
                  (int)g.tex_failed);
+        static sgl_stats_t before;
+        const uint32_t     n = g.frames - before.frames;
+        if (n > 0) {
+            // A frame: the engine's core builds the next one, helps to draw
+            // this one, then waits for core 1.
+            const float help = (g.us_help - before.us_help) / 1e3f / n, wait = (g.us_wait - before.us_wait) / 1e3f / n;
+            ESP_LOGI(TAG, "frame: %.1f ms; core 0: engine %.1f, draws %.1f, waits %.1f; core 1 draws %.1f",
+                     secs * 1e3f / n, secs * 1e3f / n - help - wait, help, wait,
+                     (g.us_raster - before.us_raster) / 1e3f / n);
+        }
+        before = g;
         q3_fastread_stats_t io;
         q3_fastread_stats(&io);
         ESP_LOGI(TAG, "reads: %lu calls, %lu KB in %lu ms; sector cache %lu hits, %lu misses",
@@ -390,9 +402,18 @@ void app_main(void) {
     }
     struct stat trigger;
     if (stat(PROFILE_TRIGGER, &trigger) == 0 && trigger.st_size > 0) {  // emptied: off
+        FILE* f    = fopen(PROFILE_TRIGGER, "r");
+        int   core = f != NULL && fgetc(f) == '1';
+        if (f != NULL) {
+            fclose(f);
+        }
+        TaskHandle_t task = engine;
+        while (core == 1 && (task = xTaskGetHandle("q3-raster")) == NULL) {  // it starts with the first picture
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
         profiling = true;
-        tpk_profiler_start(engine, 0);
-        ESP_LOGI(TAG, "Profiling the engine task (" PROFILE_TRIGGER ")");
+        tpk_profiler_start(task, core);
+        ESP_LOGI(TAG, "Profiling core %d (" PROFILE_TRIGGER ")", core);
     }
     heartbeat();
 }

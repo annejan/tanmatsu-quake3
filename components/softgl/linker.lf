@@ -1,0 +1,8 @@
+# SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# The inner loops run from internal RAM: the L2 cache is for the textures.
+[mapping:softgl]
+archive: libsoftgl.a
+entries:
+    raster (noflash)

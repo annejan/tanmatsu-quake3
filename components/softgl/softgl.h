@@ -24,6 +24,10 @@ typedef struct sgl_stats {
     uint32_t pixels;               // written
     uint32_t tex_bytes;            // in use
     uint32_t tex_failed;           // uploads without memory, since the start
+    // Sums since the start, in microseconds: the engine's core drawing bands
+    // and waiting for the other core at the end of a frame; core 1 drawing.
+    uint32_t us_help, us_wait, us_raster;
+    uint32_t frames;
 } sgl_stats_t;
 extern sgl_stats_t sgl_stats;
 
@@ -31,6 +35,7 @@ extern sgl_stats_t sgl_stats;
 void* sgl_plat_alloc(size_t size);       // large, slow memory is fine
 void* sgl_plat_alloc_fast(size_t size);  // internal RAM, for the bands
 void  sgl_plat_free(void* p);
+uint32_t sgl_plat_us(void);  // a clock
 bool  sgl_plat_low(int level);  // little memory left: leave out the largest level of a texture (1), or two (2)
 void  sgl_plat_kick(void);               // a frame waits: some worker calls sgl_work()
 void  sgl_plat_wait(void);               // until sgl_plat_done() was called for it

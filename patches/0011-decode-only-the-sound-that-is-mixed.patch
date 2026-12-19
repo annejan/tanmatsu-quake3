@@ -1,0 +1,200 @@
+The mixer decoded a chunk of 4096 samples for each sound in each frame, and
+used a few hundred. It now goes on where it stopped, with a table for the steps.
+13% of a core on the badge before.
+
+diff --git a/code/client/snd_adpcm.c b/code/client/snd_adpcm.c
+index 1a114ed..ec6e84b 100644
+--- a/code/client/snd_adpcm.c
++++ b/code/client/snd_adpcm.c
+@@ -328,3 +328,87 @@ void S_AdpcmEncodeSound( sfx_t *sfx, short *samples ) {
+ 		count -= n;
+ 	}
+ }
++
++
++/*
++====================
++S_AdpcmRead
++
++Gives count samples (1 or more) from offset in a sound's chunk. Remembers
++where the last reads stopped: the mixer asks for the next few of each sound it
++plays, and decodes only those.
++====================
++*/
++#define ADPCM_READERS	32
++typedef struct {
++	const sndBuffer	*chunk;
++	int				next;	// the sample that state is ready for
++	int				used;
++	adpcm_state_t	state;
++} adpcmReader_t;
++
++static adpcmReader_t	readers[ADPCM_READERS];
++
++void S_AdpcmRead( const sndBuffer *chunk, int offset, int count, short *to ) {
++	static int				now;
++	static int				steps[89][16];	// the change times 256, plus the next index
++	adpcmReader_t			*r = NULL, *oldest = readers;
++	const byte				*in;
++	int						i, value, index;
++
++	if ( !steps[0][0] ) {
++		for ( index = 0 ; index < 89 ; index++ ) {
++			const int step = stepsizeTable[index];
++			for ( i = 0 ; i < 16 ; i++ ) {
++				int next = index + indexTable[i];
++				int diff = ( step >> 3 ) + ( i & 4 ? step : 0 ) + ( i & 2 ? step >> 1 : 0 ) + ( i & 1 ? step >> 2 : 0 );
++				next = next < 0 ? 0 : next > 88 ? 88 : next;
++				steps[index][i] = ( i & 8 ? -diff : diff ) * 256 + next;
++			}
++		}
++	}
++
++	now++;
++	for ( i = 0 ; i < ADPCM_READERS ; i++ ) {
++		if ( readers[i].chunk == chunk && readers[i].next <= offset &&
++			( !r || readers[i].next > r->next ) ) {
++			r = &readers[i];
++		}
++		if ( readers[i].used - oldest->used < 0 ) {
++			oldest = &readers[i];
++		}
++	}
++	if ( !r ) {
++		r = oldest;
++		r->chunk = chunk;
++		r->next = 0;
++		r->state = chunk->adpcm;
++	}
++	r->used = now;
++
++	in = (const byte *)chunk->sndChunk;
++	value = r->state.sample;
++	index = r->state.index;
++	for ( i = r->next ; i < offset + count ; i++ ) {
++		const int s = steps[index][ i & 1 ? in[i >> 1] & 15 : in[i >> 1] >> 4 ];
++		value += s >> 8;
++		index = s & 255;
++		if ( value > 32767 ) value = 32767;
++		if ( value < -32768 ) value = -32768;
++		if ( i >= offset ) *to++ = value;
++	}
++	r->next = offset + count;
++	r->state.sample = value;
++	r->state.index = index;
++}
++
++/*
++====================
++S_AdpcmForget
++
++A sound's memory was freed: its chunks will hold other sounds.
++====================
++*/
++void S_AdpcmForget( void ) {
++	Com_Memset( readers, 0, sizeof( readers ) );
++}
+diff --git a/code/client/snd_dma.c b/code/client/snd_dma.c
+index d9dcbe9..2b4439a 100644
+--- a/code/client/snd_dma.c
++++ b/code/client/snd_dma.c
+@@ -1530,6 +1530,7 @@ void S_FreeOldestSound( void ) {
+ 		SND_free(buffer);
+ 		buffer = nbuffer;
+ 	}
++	S_AdpcmForget();
+ 	sfx->inMemory = qfalse;
+ 	sfx->soundData = NULL;
+ }
+diff --git a/code/client/snd_local.h b/code/client/snd_local.h
+index df2fd5d..34eb9cf 100644
+--- a/code/client/snd_local.h
++++ b/code/client/snd_local.h
+@@ -230,6 +230,8 @@ void S_Spatialize(channel_t *ch);
+ int  S_AdpcmMemoryNeeded( const wavinfo_t *info );
+ void S_AdpcmEncodeSound( sfx_t *sfx, short *samples );
+ void S_AdpcmGetSamples(sndBuffer *chunk, short *to);
++void S_AdpcmRead(const sndBuffer *chunk, int offset, int count, short *to);
++void S_AdpcmForget(void);
+ 
+ // wavelet function
+ 
+diff --git a/code/client/snd_mem.c b/code/client/snd_mem.c
+index bc5ad91..f078112 100644
+--- a/code/client/snd_mem.c
++++ b/code/client/snd_mem.c
+@@ -87,6 +87,7 @@ void SND_setup(void) {
+ 	// allocate the stack based hunk allocator
+ 	sfxScratchBuffer = malloc(SND_CHUNK_SIZE * sizeof(short) * 4);	//Hunk_Alloc(SND_CHUNK_SIZE * sizeof(short) * 4);
+ 	sfxScratchPointer = NULL;
++	S_AdpcmForget();
+ 
+ 	inUse = scs*sizeof(sndBuffer);
+ 	p = buffer;;
+diff --git a/code/client/snd_mix.c b/code/client/snd_mix.c
+index dce5ef9..166aaa1 100644
+--- a/code/client/snd_mix.c
++++ b/code/client/snd_mix.c
+@@ -403,48 +403,32 @@ void S_PaintChannelFromWavelet( channel_t *ch, sfx_t *sc, int count, int sampleO
+ }
+ 
+ void S_PaintChannelFromADPCM( channel_t *ch, sfx_t *sc, int count, int sampleOffset, int bufferOffset ) {
+-	int						data;
+-	int						leftvol, rightvol;
+-	int						i;
+-	portable_samplepair_t	*samp;
+-	sndBuffer				*chunk;
+-	short					*samples;
+-
+-	leftvol = ch->leftvol*snd_vol;
+-	rightvol = ch->rightvol*snd_vol;
+-
+-	i = 0;
+-	samp = &paintbuffer[ bufferOffset ];
+-	chunk = sc->soundData;
++	const int				leftvol = ch->leftvol*snd_vol, rightvol = ch->rightvol*snd_vol;
++	portable_samplepair_t	*samp = &paintbuffer[ bufferOffset ];
++	sndBuffer				*chunk = sc->soundData;
++	short					samples[256];
++	int						i, n;
+ 
+ 	if (ch->doppler) {
+ 		sampleOffset = sampleOffset*ch->oldDopplerScale;
+ 	}
+ 
+-	while (sampleOffset>=(SND_CHUNK_SIZE*4)) {
++	while (chunk && sampleOffset>=(SND_CHUNK_SIZE*4)) {
+ 		chunk = chunk->next;
+ 		sampleOffset -= (SND_CHUNK_SIZE*4);
+-		i++;
+ 	}
+ 
+-	if (i!=sfxScratchIndex || sfxScratchPointer != sc) {
+-		S_AdpcmGetSamples( chunk, sfxScratchBuffer );
+-		sfxScratchIndex = i;
+-		sfxScratchPointer = sc;
+-	}
+-
+-	samples = sfxScratchBuffer;
+-
+-	for ( i=0 ; i<count ; i++ ) {
+-		data  = samples[sampleOffset++];
+-		samp[i].left += (data * leftvol)>>8;
+-		samp[i].right += (data * rightvol)>>8;
+-
++	for ( ; chunk && count > 0 ; count -= n, samp += n ) {
++		n = MIN( count, MIN( (int)ARRAY_LEN( samples ), SND_CHUNK_SIZE*4 - sampleOffset ) );
++		S_AdpcmRead( chunk, sampleOffset, n, samples );
++		for ( i = 0 ; i < n ; i++ ) {
++			samp[i].left += (samples[i] * leftvol)>>8;
++			samp[i].right += (samples[i] * rightvol)>>8;
++		}
++		sampleOffset += n;
+ 		if (sampleOffset == SND_CHUNK_SIZE*4) {
+ 			chunk = chunk->next;
+-			S_AdpcmGetSamples( chunk, sfxScratchBuffer);
+ 			sampleOffset = 0;
+-			sfxScratchIndex++;
+ 		}
+ 	}
+ }

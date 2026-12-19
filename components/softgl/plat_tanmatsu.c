@@ -5,6 +5,7 @@
 // three pictures for tpk_display, which scales them by 2 onto the panel.
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
@@ -49,6 +50,8 @@ bool sgl_plat_low(int level) {
     const int free = heap_caps_get_free_size(MALLOC_CAP_SPIRAM), keep = level == 1 ? 2000 * 1024 : 1000 * 1024;
     return free < 600 * 1024 || free + hunk_heapTempBytes < keep;
 }
+
+uint32_t sgl_plat_us(void) { return (uint32_t)esp_timer_get_time(); }
 
 void sgl_plat_kick(void) {
     if (task == NULL) {
