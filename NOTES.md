@@ -66,10 +66,11 @@
   worth 8 KB each). q3ctf2 is about 1 MB short on the badge ("Hunk_Alloc failed on 357984", back to
   the menu, the next map loads).
 - Playtest of 17, q3dm0, 1.5 minutes: "it looked great and felt OK". 10 to 20 fps, once 6.9; no
-  errors, at least 1.5 MB of PSRAM free in the map. Left by the menu.
+  errors, at least 1.5 MB of PSRAM free in the map. Left by the menu. No light blue blinks; the missing
+  triangles below were not noticed.
 - Open: the first 5 to 10 s of q3dm0 dropped 66316 triangles, none after. The frame in the log
   had 17999 vertices, the limit (MAX_POS, MAX_ATTR in `softgl_int.h`). Build 14 had it too.
-- Not judged by a human since build 1: sound, the light blue blinks, a match's end.
+- Not judged by a human since build 1: sound, a match's end.
 
 ## Lessons for the skill
 
