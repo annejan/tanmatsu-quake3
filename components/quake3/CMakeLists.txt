@@ -7,7 +7,7 @@
 # The hunk holds a map, its models and the renderer's lists; the zone the rest.
 set(Q3_HUNK_MEGS 12)
 set(Q3_ZONE_MEGS 3)
-set(requires badge-bsp esp_timer esp_hw_support freertos fatfs sdmmc softgl q3_cgame q3_qagame q3_ui
+set(requires badge-bsp esp_timer esp_hw_support esp_mm freertos fatfs sdmmc softgl q3_cgame q3_qagame q3_ui
     tpk_audio tpk_badge_hid tpk_sdlog tpk_crashlog tpk_profiler)
 if(CMAKE_BUILD_EARLY_EXPANSION)
     idf_component_register(INCLUDE_DIRS port PRIV_REQUIRES ${requires})
@@ -35,7 +35,9 @@ set(engine ${zlib} ${client} ${common} ${render})
 list(TRANSFORM engine APPEND .c)
 list(APPEND engine ${botlib} ${server} ${gl1} ${jpeg})
 
-set(port port/q3_sys.c port/q3_net.c port/q3_snd.c port/q3_input.c port/q3_fastread.c port/q3_glimp.c)
+# Room for the functions that run from PSRAM (hot/, port/q3_hot.c).
+set(Q3_HOT_KB 232)
+set(port port/q3_hot.c port/q3_hot_image.c port/q3_sys.c port/q3_net.c port/q3_snd.c port/q3_input.c port/q3_fastread.c port/q3_glimp.c)
 
 idf_component_register(SRCS ${engine} ${port}
     INCLUDE_DIRS port
@@ -52,8 +54,31 @@ set_source_files_properties(port/q3_sys.c port/q3_net.c port/q3_snd.c port/q3_in
     COMPILE_OPTIONS "-include;${CMAKE_CURRENT_LIST_DIR}/port/q3_prefix.h")
 target_compile_definitions(${COMPONENT_LIB} PRIVATE BOTLIB USE_INTERNAL_JPEG NO_GZIP NDEBUG
     DEF_COMHUNKMEGS=${Q3_HUNK_MEGS} DEF_COMZONEMEGS=${Q3_ZONE_MEGS}
-    PRODUCT_VERSION="1.36_tanmatsu")
+    PRODUCT_VERSION="1.36_tanmatsu" Q3_HOT_KB=${Q3_HOT_KB})
 # The engine's search for a game library: our own (port/q3_sys.c). Reads from
 # the card: port/q3_fastread.c.
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=FS_FindVM"
     "-Wl,--wrap=read,--wrap=sdmmc_read_sectors,--wrap=sdmmc_write_sectors,--wrap=sdmmc_erase_sectors")
+
+# hot/functions.txt as input sections of hot/hot.ld.in. The project's
+# CMakeLists.txt adds the script to the app's link, ahead of ESP-IDF's own,
+# and runs hot/fill_image.py after it.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/hot/functions.txt)
+file(STRINGS hot/functions.txt hot_lines REGEX "^[a-z]")
+set(Q3_HOT_INPUT "")
+foreach(line ${hot_lines})
+    string(REGEX REPLACE "^.* " "" name "${line}")
+    string(REGEX REPLACE " .*$" "" from "${line}")
+    if(from STREQUAL "maths")
+        set(from "*libc.a:libm_*")
+    else()
+        set(from "*lib${from}.a:*")
+    endif()
+    # With the compiler's copies of it (.isra.0, .constprop.0, .part.0)
+    string(APPEND Q3_HOT_INPUT
+        "        ${from}(.text.${name} .text.${name}.isra.* .text.${name}.constprop.* .text.${name}.part.* .rodata.${name})\n")
+endforeach()
+configure_file(hot/hot.ld.in ${CMAKE_CURRENT_BINARY_DIR}/hot.ld @ONLY)
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,-u,q3_hot_load" "-Wl,-u,q3_hot_image")
+set_property(GLOBAL PROPERTY Q3_HOT_SCRIPT ${CMAKE_CURRENT_BINARY_DIR}/hot.ld)
+set_property(GLOBAL PROPERTY Q3_HOT_FILL ${CMAKE_CURRENT_LIST_DIR}/hot/fill_image.py)
