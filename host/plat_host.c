@@ -1,0 +1,69 @@
+// SPDX-FileCopyrightText: 2026 Anne Jan Brouwer
+// SPDX-License-Identifier: GPL-2.0-or-later
+//
+// The PC's side of softgl, for tests: a second thread as the second core, and
+// a hidden window, because the engine's input code wants one. With
+// SGL_THREADS=1 all is drawn on one thread.
+#include <SDL.h>
+#include <pthread.h>
+#include <semaphore.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include "softgl.h"
+
+static sem_t kicked, done;
+static uint16_t pictures[3][SGL_MAX_W * SGL_MAX_H];
+static int at;
+static int two = -1;
+static SDL_Window *window;
+
+static void *worker(void *arg) {
+    (void)arg;
+    for (;;) {
+        sem_wait(&kicked);
+        sgl_work(1);
+    }
+}
+void *q3_plat_window(void) {
+    if (!SDL_WasInit(SDL_INIT_VIDEO)) SDL_Init(SDL_INIT_VIDEO);
+    if (!window) window = SDL_CreateWindow("softgl", 0, 0, SGL_MAX_W, SGL_MAX_H, SDL_WINDOW_HIDDEN);
+    return window;
+}
+void *sgl_plat_alloc(size_t n) { return calloc(1, n); }
+void *sgl_plat_alloc_fast(size_t n) { return calloc(1, n); }
+void sgl_plat_free(void *p) { free(p); }
+void sgl_plat_kick(void) {
+    if (two < 0) {
+        const char *t = getenv("SGL_THREADS");
+        two = !t || atoi(t) > 1;
+        sem_init(&kicked, 0, 0), sem_init(&done, 0, 0);
+        pthread_t th;
+        if (two) pthread_create(&th, NULL, worker, NULL);
+    }
+    if (two) sem_post(&kicked);
+}
+void sgl_plat_wait(void) { sem_wait(&done); }
+void sgl_plat_done(void) { sem_post(&done); }
+uint16_t *sgl_plat_picture(void) { return pictures[at = (at + 1) % 3]; }
+// SGL_DUMP=<prefix>: every 50th picture to <prefix>NNNNN.ppm; SGL_STATS=1: a line for it.
+void sgl_plat_present(uint16_t *p) {
+    static int n;
+    const char *d = getenv("SGL_DUMP");
+    const char *e = getenv("SGL_EVERY");
+    const int every = e ? atoi(e) : 50;
+    if (++n % every) return;
+    if (getenv("SGL_STATS"))
+        fprintf(stderr, "[sgl] %d: %u tris %u attrs %u states %u pixels %u dropped %u tex bytes %u failed\n", n, sgl_stats.tris,
+                sgl_stats.verts, sgl_stats.states, sgl_stats.pixels, sgl_stats.dropped, sgl_stats.tex_bytes, sgl_stats.tex_failed);
+    if (!d) return;
+    char name[512];
+    snprintf(name, sizeof name, "%s%05d.ppm", d, n);
+    FILE *f = fopen(name, "wb");
+    if (!f) return;
+    fprintf(f, "P6 %d %d 255\n", SGL_MAX_W, SGL_MAX_H);
+    for (int i = 0; i < SGL_MAX_W * SGL_MAX_H; i++) {
+        const unsigned char c[3] = {p[i] >> 8 & 0xf8, p[i] >> 3 & 0xfc, p[i] << 3 & 0xf8};
+        fwrite(c, 1, 3, f);
+    }
+    fclose(f);
+}

@@ -1,0 +1,4 @@
+build/
+sdkconfig_*
+managed_components/
+badgelink/
