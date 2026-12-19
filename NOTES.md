@@ -13,7 +13,7 @@
 - 400x240, RGB565, doubled by the PPA. Textures at most 256x256, `r_picmip 1`.
 - cgame, qagame and ui are linked in (`q3_module.cmake`), no QVM.
 - No network yet: only the loopback.
-- Memory, of 33.5 MB PSRAM: about 7.2 MB static, 12 MB hunk, 3 MB zone, 1.6 MB sound,
+- Memory, of 33.5 MB PSRAM: about 7.2 MB static, 11 MB hunk, 1.6 MB zone, 1.6 MB sound,
   1.6 MB triangle lists, 2 MB pictures; the rest, about 5 MB, holds textures. With
   little left, softgl leaves out a texture's largest level.
 
@@ -26,8 +26,7 @@
 
 - `host/`: the renderer as a library for a normal ioquake3, to compare with a real GL.
 - `host/badge/`: the app's engine, 32 bit, headless. Its memory use is the badge's.
-  All 36 maps with 4 bots: 34 load and draw. q3dm11 needs more hunk, q3ctf2 3.5 MB of zone
-  for the bots' routes. The PC has more heap than the badge: what falls back to the heap must
+  All 36 maps with 4 bots load and draw (34 until build 16). The PC has more heap than the badge: what falls back to the heap must
   have a limit there too (HUNK_HEAP_MOST).
 
 ## Builds
@@ -55,8 +54,16 @@
 - 12: not on the badge. 1.1 MB less in static tables.
 - 13: 15.9 fps (noise: +-0.3). Shorter tokens for the bots' scripts. q3dm12 plays with 4 bots,
   8.3 fps in one heavy view (4000 triangles, a fifth of the time in the slow pixel loop).
-- 14: fast loops for three more blends. q3dm12: 17.4 fps from another start point, 0.8 MB of
-  PSRAM free. Benchmark not run. Waits for the human's playtest: menu, sound, keys, other maps.
+- 14: 16.2 fps. Fast loops for three more blends. 32 maps with 4 bots on the badge, one after
+  the other from a .cfg file: no failed texture, at least 0.79 MB of PSRAM free (q3dm15).
+- 15: 17.3 fps. The vector unit (PIE) draws pieces of 5 pixels and more, `raster_vec.h`; smoke
+  and blood are no longer filtered. After a stall the app goes back to the launcher.
+- 16: 17.3 fps. The mixer keeps decoded sound, but 16 places were too few for 21 sounds: no gain.
+- 17: 17.6 fps, with 4.4 MB of textures (build 16: 2.5). All maps fit in the PC build with a hunk of 11 MB and a zone of 1.6 MB; a
+  full one goes on in the heap. On the badge q3dm11 plays (15 to 17 fps) and q3dm15 has 5.0 MB of
+  textures (was 3.1). q3ctf2 still runs out on the badge ("Hunk_Alloc failed on 357984", back to
+  the menu, the next map loads).
+- Not judged by a human since build 1: menu, sound, keys, the light blue blinks.
 
 ## Lessons for the skill
 
@@ -99,3 +106,20 @@
   token for each word of each #define), not in what stays. Badge: yes. Belongs: storage-memory.md.
 - Quake III's renderer holds the whole .bsp (up to 8 MB) while it fills the hunk. Read the lumps
   in parts, and load the textures before the largest lump. Badge: yes. Belongs: storage-memory.md.
+- The P4's vector instructions (PIE) work from C with inline assembly and GCC 15's default
+  -march of ESP-IDF 6: addresses must be in x8 to x15 (constraint "cr"). 565 times a light for 8
+  pixels: 6 cycles a pixel, C 29. Keep a twin in C and compare them on the badge
+  (`vec_test.c`). esp_random() waits 14 us a word: not for such a test. Badge: yes.
+  Belongs: symptoms/6-slow.md.
+- A stall detector that restarts the app makes a loop when the stall is in the start. Note it in
+  RTC memory from a shutdown handler, and go to the launcher in the next start (`main.c`,
+  on_restart()). tanmatsu-port-kit could do this itself. Badge: yes. Belongs: diagnostics.md.
+- A cache of the last N things that each frame walks in the same order is worth nothing when the
+  frame has N + 1: the oldest place is the one needed next. Keep the places of the last frame.
+  Badge: yes (no gain in the profile). Belongs: symptoms/6-slow.md.
+- Quake III takes 32 commands from its command line and drops the rest, `+quit` too: use +exec.
+  Badge: yes. Belongs: playtest.md.
+- The bot library reserves 32 areas for each link between areas and a table of travel times:
+  1 MB on most large maps, 3.4 MB on q3ctf2, for a few KB. Badge: yes. Belongs: storage-memory.md.
+- A test with a smaller memory budget must print the budget it got: a minimum in the engine had
+  raised it. Badge: no. Belongs: storage-memory.md.

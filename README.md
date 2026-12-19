@@ -1,0 +1,68 @@
+# Quake III Arena for Tanmatsu
+
+Quake III Arena (1999) on the [Tanmatsu](https://tanmatsu.cloud), the
+ESP32-P4 badge of badge.team: the whole game with bots, sound and menus, at
+400x240, scaled by 2 to the 800x480 panel.
+
+The badge has no GPU. The engine is [ioquake3](https://github.com/ioquake/ioq3),
+as an unchanged git submodule, and its OpenGL renderer draws through
+`components/softgl`: a small OpenGL 1.1 in software, for both cores and the
+ESP32-P4's vector instructions. The changes to the engine are in `patches/`;
+the build applies them to a copy.
+
+Status: work in progress. A fixed demo runs at 17 frames a second on average,
+heavy views at 8 to 10. A map takes about 20 s to load. On the badge, 33 of
+the 36 maps were played with bots; q3ctf2 is too large. Multiplayer over a
+network is not built in.
+
+## Game data
+
+Bring your own: the app has no game data. Copy `pak0.pk3` to `pak8.pk3` from
+the `baseq3` folder of an installed game (Steam, GOG or the CD with the 1.32
+patch) to the SD card, in `/quake3/baseq3/`.
+
+## Keys
+
+| Key | In the game |
+|---|---|
+| W, S, A, D | Move |
+| Arrow keys | Look and turn |
+| Space | Jump |
+| C | Crouch |
+| Ctrl, Enter | Fire |
+| Alt | Zoom |
+| Shift | Walk |
+| Q, E | Previous, next weapon |
+| F | Use the item |
+| Tab | Scores |
+
+A USB keyboard and a USB mouse work too. Every key can be changed in Setup,
+Controls.
+
+## Building
+
+```
+git submodule update --init --recursive
+make build DEVICE=tanmatsu           # debug build: log in /quake3/log.txt
+make install DEVICE=tanmatsu         # upload over badgelink
+make run DEVICE=tanmatsu
+```
+
+Debug builds read these files in `/quake3` on the card:
+
+| File | What |
+|---|---|
+| `args.txt` | More of the engine's command line, for a run with nobody at the badge: `+map q3dm17`, or `+set timedemo 1 +set nextdemo quit +demo four` for the benchmark. The engine takes 32 commands: put more in a `.cfg` file and use `+exec` |
+| `volume.txt` | The speaker's volume, 0 to 100 |
+| `profile.on` | `0` or `1`: sample that core, and write `profile.bin` at the end |
+
+`host/badge` builds the app's engine for a PC, 32 bits and without a window,
+to test maps and memory. `host` has the software renderer as a library for a
+normal ioquake3, to compare it with a real OpenGL.
+
+## Licence
+
+The engine is under the GPL version 2 or later, and so is the port. Parts of
+tanmatsu-port-kit are under the GPL version 3 or later, and so is the app as a
+whole. Quake III Arena is a trademark of id Software; this is not an official
+product.
