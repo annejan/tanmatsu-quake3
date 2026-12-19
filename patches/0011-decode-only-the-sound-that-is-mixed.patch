@@ -1,12 +1,32 @@
-The mixer decoded a chunk of 4096 samples for each sound in each frame, and
-used a few hundred. It now goes on where it stopped, with a table for the steps.
-13% of a core on the badge before.
+The mixer decoded chunks of 4096 samples, and more than once when several
+sounds play: it goes back in time in each frame. Each chunk now keeps the
+decoder's state for every 256 samples, so that it can start anywhere, and the
+decoder has a table for its steps.
 
 diff --git a/code/client/snd_adpcm.c b/code/client/snd_adpcm.c
-index 1a114ed..ec6e84b 100644
+index 1a114ed..709cda9 100644
 --- a/code/client/snd_adpcm.c
 +++ b/code/client/snd_adpcm.c
-@@ -328,3 +328,87 @@ void S_AdpcmEncodeSound( sfx_t *sfx, short *samples ) {
+@@ -291,7 +291,7 @@ void S_AdpcmEncodeSound( sfx_t *sfx, short *samples ) {
+ 	adpcm_state_t	state;
+ 	int				inOffset;
+ 	int				count;
+-	int				n;
++	int				n, i;
+ 	sndBuffer		*newchunk, *chunk;
+ 	byte			*out;
+ 
+@@ -322,9 +322,57 @@ void S_AdpcmEncodeSound( sfx_t *sfx, short *samples ) {
+ 		out = (byte *)chunk->sndChunk;
+ 
+ 		// encode the samples
+-		S_AdpcmEncode( samples + inOffset, (char *) out, n, &state );
++		for ( i = 0 ; i < n ; i += ADPCM_MARK ) {
++			chunk->marks[i / ADPCM_MARK] = state;
++			S_AdpcmEncode( samples + inOffset + i, (char *) out + i / 2, MIN( n - i, ADPCM_MARK ), &state );
++		}
+ 
+ 		inOffset += n;
  		count -= n;
  	}
  }
@@ -16,27 +36,16 @@ index 1a114ed..ec6e84b 100644
 +====================
 +S_AdpcmRead
 +
-+Gives count samples (1 or more) from offset in a sound's chunk. Remembers
-+where the last reads stopped: the mixer asks for the next few of each sound it
-+plays, and decodes only those.
++Gives count samples (1 or more) from offset in a sound's chunk. Starts at the
++mark before the offset: the mixer goes back in time in each frame.
 +====================
 +*/
-+#define ADPCM_READERS	32
-+typedef struct {
-+	const sndBuffer	*chunk;
-+	int				next;	// the sample that state is ready for
-+	int				used;
-+	adpcm_state_t	state;
-+} adpcmReader_t;
-+
-+static adpcmReader_t	readers[ADPCM_READERS];
-+
 +void S_AdpcmRead( const sndBuffer *chunk, int offset, int count, short *to ) {
-+	static int				now;
 +	static int				steps[89][16];	// the change times 256, plus the next index
-+	adpcmReader_t			*r = NULL, *oldest = readers;
-+	const byte				*in;
-+	int						i, value, index;
++	const adpcm_state_t		*mark = &chunk->marks[offset / ADPCM_MARK];
++	const byte				*in = (const byte *)chunk->sndChunk;
++	const int				end = offset + count;
++	int						i, s, value, index;
 +
 +	if ( !steps[0][0] ) {
 +		for ( index = 0 ; index < 89 ; index++ ) {
@@ -50,87 +59,51 @@ index 1a114ed..ec6e84b 100644
 +		}
 +	}
 +
-+	now++;
-+	for ( i = 0 ; i < ADPCM_READERS ; i++ ) {
-+		if ( readers[i].chunk == chunk && readers[i].next <= offset &&
-+			( !r || readers[i].next > r->next ) ) {
-+			r = &readers[i];
-+		}
-+		if ( readers[i].used - oldest->used < 0 ) {
-+			oldest = &readers[i];
-+		}
++	value = mark->sample;
++	index = mark->index;
++#define STEP( delta ) \
++	s = steps[index][delta]; \
++	value += s >> 8; \
++	index = s & 255; \
++	if ( value != (short)value ) value = value < 0 ? -32768 : 32767
++	for ( i = offset / ADPCM_MARK * ADPCM_MARK ; i < offset ; i++ ) {
++		STEP( i & 1 ? in[i >> 1] & 15 : in[i >> 1] >> 4 );
 +	}
-+	if ( !r ) {
-+		r = oldest;
-+		r->chunk = chunk;
-+		r->next = 0;
-+		r->state = chunk->adpcm;
++	for ( ; i < end ; i++ ) {
++		STEP( i & 1 ? in[i >> 1] & 15 : in[i >> 1] >> 4 );
++		*to++ = value;
 +	}
-+	r->used = now;
-+
-+	in = (const byte *)chunk->sndChunk;
-+	value = r->state.sample;
-+	index = r->state.index;
-+	for ( i = r->next ; i < offset + count ; i++ ) {
-+		const int s = steps[index][ i & 1 ? in[i >> 1] & 15 : in[i >> 1] >> 4 ];
-+		value += s >> 8;
-+		index = s & 255;
-+		if ( value > 32767 ) value = 32767;
-+		if ( value < -32768 ) value = -32768;
-+		if ( i >= offset ) *to++ = value;
-+	}
-+	r->next = offset + count;
-+	r->state.sample = value;
-+	r->state.index = index;
++#undef STEP
 +}
-+
-+/*
-+====================
-+S_AdpcmForget
-+
-+A sound's memory was freed: its chunks will hold other sounds.
-+====================
-+*/
-+void S_AdpcmForget( void ) {
-+	Com_Memset( readers, 0, sizeof( readers ) );
-+}
-diff --git a/code/client/snd_dma.c b/code/client/snd_dma.c
-index d9dcbe9..2b4439a 100644
---- a/code/client/snd_dma.c
-+++ b/code/client/snd_dma.c
-@@ -1530,6 +1530,7 @@ void S_FreeOldestSound( void ) {
- 		SND_free(buffer);
- 		buffer = nbuffer;
- 	}
-+	S_AdpcmForget();
- 	sfx->inMemory = qfalse;
- 	sfx->soundData = NULL;
- }
 diff --git a/code/client/snd_local.h b/code/client/snd_local.h
-index df2fd5d..34eb9cf 100644
+index df2fd5d..57a59e4 100644
 --- a/code/client/snd_local.h
 +++ b/code/client/snd_local.h
-@@ -230,6 +230,8 @@ void S_Spatialize(channel_t *ch);
+@@ -37,6 +37,8 @@ typedef struct {
+ 	int			right;
+ } portable_samplepair_t;
+ 
++#define	ADPCM_MARK			256
++
+ typedef struct adpcm_state {
+     short	sample;		/* Previous output value */
+     char	index;		/* Index into stepsize table */
+@@ -47,6 +49,7 @@ typedef	struct sndBuffer_s {
+ 	struct sndBuffer_s		*next;
+     int						size;
+ 	adpcm_state_t			adpcm;
++	adpcm_state_t			marks[SND_CHUNK_SIZE*4/ADPCM_MARK];	// before each ADPCM_MARK samples
+ } sndBuffer;
+ 
+ typedef struct sfx_s {
+@@ -230,6 +233,7 @@ void S_Spatialize(channel_t *ch);
  int  S_AdpcmMemoryNeeded( const wavinfo_t *info );
  void S_AdpcmEncodeSound( sfx_t *sfx, short *samples );
  void S_AdpcmGetSamples(sndBuffer *chunk, short *to);
 +void S_AdpcmRead(const sndBuffer *chunk, int offset, int count, short *to);
-+void S_AdpcmForget(void);
  
  // wavelet function
  
-diff --git a/code/client/snd_mem.c b/code/client/snd_mem.c
-index bc5ad91..f078112 100644
---- a/code/client/snd_mem.c
-+++ b/code/client/snd_mem.c
-@@ -87,6 +87,7 @@ void SND_setup(void) {
- 	// allocate the stack based hunk allocator
- 	sfxScratchBuffer = malloc(SND_CHUNK_SIZE * sizeof(short) * 4);	//Hunk_Alloc(SND_CHUNK_SIZE * sizeof(short) * 4);
- 	sfxScratchPointer = NULL;
-+	S_AdpcmForget();
- 
- 	inUse = scs*sizeof(sndBuffer);
- 	p = buffer;;
 diff --git a/code/client/snd_mix.c b/code/client/snd_mix.c
 index dce5ef9..166aaa1 100644
 --- a/code/client/snd_mix.c

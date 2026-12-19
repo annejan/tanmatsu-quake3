@@ -56,18 +56,18 @@ static const int32_t recip[SEG] = {0, 0, 0, 0, 1073741824, 858993459, 715827883,
 // One texture level, ready to read.
 typedef struct {
     const uint16_t* texels;
-    int      ushift, vshift;
-    uint32_t umask, vmask;
+    int      ushift, vshift;  // u has the texture's width in its top bits
+    uint32_t umask, vmask;    // umask: only for fetch4()
 } level_t;
 
 typedef struct {
-    int32_t u, v, du, dv;  // 16.16 texels of level 0
+    int32_t u, v, du, dv;  // 16.16 texels of level 0; u for fetch(): 2^32 is the texture's width
     int32_t c[4], dc[4];   // r g b a, 8.16
     int32_t ou, ov, xu, xv;  // dither: added to u and v, changed by xor each pixel
 } piece_t;
 
 INLINE uint32_t fetch(const level_t* l, int32_t u, int32_t v) {
-    return l->texels[(((uint32_t)v >> l->vshift) & l->vmask) | (((uint32_t)u >> l->ushift) & l->umask)];
+    return l->texels[(((uint32_t)v >> l->vshift) & l->vmask) | ((uint32_t)u >> l->ushift)];
 }
 
 // Four texels, mixed: the pictures of the menus and the status bar. Gives 5 or
@@ -99,9 +99,70 @@ INLINE uint16_t pack(int r, int g, int b) {  // 0..255
 
 enum { HOW_PLAIN, HOW_DITHER, HOW_FILTER };
 
+// 565 times light, 0..256 a colour.
+INLINE uint32_t lit565(uint32_t t, uint32_t r, uint32_t g, uint32_t b) {
+    return ((t & 0xf800) * r >> 8 & 0xf800) | ((t & 0x7e0) * g >> 8 & 0x7e0) | (t & 0x1f) * b >> 8;
+}
+INLINE uint32_t spread565(uint32_t t) { return (t | t << 16) & 0x07e0f81f; }
+
+// The loops that draw most of a picture, for pieces that show whole: two
+// pixels with the same light at a time. Dithering costs nothing here: each of
+// the two has its own u and v.
+INLINE void pairs(uint16_t* restrict c, int n, const level_t* l, const piece_t* p, const int FMT, const int LIT,
+                  const int BLEND, const int DITHER) {
+    const uint16_t* const texels = l->texels;
+    const uint32_t vmask = l->vmask;
+    const int      us = l->ushift, vs = l->vshift;
+    uint32_t       u0 = p->u, v0 = p->v, u1 = p->u + p->du, v1 = p->v + p->dv;
+    if (DITHER) u0 += p->ou, v0 += p->ov, u1 += p->ou ^ p->xu, v1 += p->ov ^ p->xv;
+    const uint32_t du = p->du * 2, dv = p->dv * 2;
+    // Light: one more, so that white stays white; that of the pair's middle.
+    // For FMT_4444 times 17, which makes 8 bits of 4.
+    const int k = FMT == FMT_4444 ? 17 : 1;
+    int32_t   r = (p->c[0] + 0x10000 + (p->dc[0] >> 1)) * k, g = (p->c[1] + 0x10000 + (p->dc[1] >> 1)) * k;
+    int32_t   b = (p->c[2] + 0x10000 + (p->dc[2] >> 1)) * k, a = (p->c[3] + 0x10000 + (p->dc[3] >> 1)) * k;
+    const int32_t dr = p->dc[0] * 2 * k, dg = p->dc[1] * 2 * k, db = p->dc[2] * 2 * k, da = p->dc[3] * 2 * k;
+#define PIXEL(u, v, at)                                                                        \
+    do {                                                                                       \
+        const uint32_t t = texels[(v >> vs & vmask) | u >> us];                                \
+        if (FMT == FMT_565) {                                                                  \
+            const uint32_t q = LIT ? lit565(t, r >> 16, g >> 16, b >> 16) : t;                 \
+            if (BLEND == BL_OPAQUE) {                                                          \
+                at = (uint16_t)q;                                                              \
+            } else if (q) { /* BL_ADD: a carry out of a colour fills that colour */            \
+                const uint32_t d = at, sum = q + d, carry = (sum ^ q ^ d) & 0x10820;           \
+                at = (uint16_t)((sum - carry) | (carry - (carry >> 5)));                       \
+            }                                                                                  \
+        } else if (t & 15) { /* BL_ALPHA */                                                    \
+            uint32_t m = (t & 15) * (uint32_t)(a >> 16) >> 11;                                 \
+            m += m >> 4;                                                                       \
+            const uint32_t q = (t >> 12) * (uint32_t)(r >> 16) >> 11 << 11 |                   \
+                               (t >> 8 & 15) * (uint32_t)(g >> 16) >> 10 << 21 |               \
+                               (t >> 4 & 15) * (uint32_t)(b >> 16) >> 11;                      \
+            const uint32_t d = spread565(at);                                                  \
+            const uint32_t o = ((d << 5) + (q - d) * m) >> 5 & 0x07e0f81f;                     \
+            at = (uint16_t)(o | o >> 16);                                                      \
+        }                                                                                      \
+    } while (0)
+    for (uint16_t* const end = c + (n & ~1); c != end; c += 2) {
+        PIXEL(u0, v0, c[0]);
+        PIXEL(u1, v1, c[1]);
+        u0 += du, v0 += dv, u1 += du, v1 += dv;
+        if (LIT) r += dr, g += dg, b += db;
+        if (BLEND == BL_ALPHA) a += da;
+    }
+    if (n & 1) PIXEL(u0, v0, c[0]);
+#undef PIXEL
+}
+
 // The common cases, each a loop of its own. mask: the pixels that show.
 INLINE uint32_t piece(uint16_t* restrict c, uint16_t* restrict z, const uint16_t* zv, uint32_t mask, int n,
                       const level_t* l, const piece_t* p, const int FMT, const int LIT, const int BLEND, const int ATEST, const int HOW) {
+    if (HOW != HOW_FILTER && ATEST == AT_NONE && mask == (1u << n) - 1 &&
+        ((FMT == FMT_565 && (BLEND == BL_OPAQUE || BLEND == BL_ADD)) || (FMT == FMT_4444 && BLEND == BL_ALPHA))) {
+        pairs(c, n, l, p, FMT, LIT, BLEND, HOW == HOW_DITHER);
+        return 0;
+    }
     int32_t  u = p->u, v = p->v;
     const int32_t du = p->du, dv = p->dv;
     int32_t  r = p->c[0], g = p->c[1], b = p->c[2], a = p->c[3];
@@ -408,7 +469,7 @@ INLINE void set_level(look_t* k, const tex_t* t, float w) {
         k->now = n;
         const int lw = t->lw > n ? t->lw - n : 0, lh = t->lh > n ? t->lh - n : 0;
         k->level.texels = t->data + t->offset[n];
-        k->level.ushift = 16 + n, k->level.umask = (1u << lw) - 1;
+        k->level.ushift = lw ? 32 - lw : 31, k->level.umask = (1u << lw) - 1;
         k->level.vshift = 16 + n - lw, k->level.vmask = ((1u << lh) - 1) << lw;
     }
 }
@@ -525,29 +586,33 @@ static __attribute__((noinline)) void draw_slow(uint16_t* c, uint16_t* z, const 
     piece_slow(c, z, zv, mask, n, st, &p, &sl);
 }
 
-INLINE int depth_raw(float iw) { return (int32_t)(float_bits(iw) - DEPTH_BIAS) >> 11; }
-
 // The depth test of a piece: the pixels that show. Writes the depth, or with
-// late the new values to zv for the pixel loop to write.
+// late the new values to zv for the pixel loop to write. All ways to get to a
+// depth give the same value for the same triangle: EQUAL needs that.
 INLINE uint32_t depth_test(uint16_t* restrict z, uint16_t* restrict zv, int n, float d, float dd, const bool test,
                            const bool equal, const bool write, const bool late) {
-    const int first = depth_raw(d), last = depth_raw(d + dd * (float)(n - 1));
-    uint32_t  m = 0;
-    if (test && !equal && !late && (uint32_t)first <= 0xffff && (uint32_t)last <= 0xffff) {
-        // The usual case. 1/w is linear: no value between the ends is out of range.
-        if (write) {
-            for (int i = 0; i < n; i++, d += dd) {
-                const int v = depth_raw(d);
-                if (v >= z[i]) z[i] = (uint16_t)v, m |= 1u << i;
+    const uint32_t first = float_bits(d), last = float_bits(d + dd * (float)(n - 1));
+    const uint32_t stop = 1u << n;
+    uint32_t       m = 0;
+    if (first >> 23 == last >> 23 && first >= DEPTH_BIAS && first < DEPTH_BIAS + (16u << 23)) {
+        // The usual case. With one exponent the bits of the float are linear too.
+        const union { uint32_t u; float f; } unit = {(2u * 127 + 23 - (first >> 23)) << 23};
+        int32_t       v = (int32_t)(first - DEPTH_BIAS);
+        const int32_t dv = to_int(dd * unit.f);
+        if (test && !equal && !late) {
+            if (write) {
+                for (uint32_t bit = 1; bit != stop; bit <<= 1, v += dv, z++) {
+                    const int q = v >> 11;
+                    if (q >= *z) *z = (uint16_t)q, m |= bit;
+                }
+            } else {
+                for (uint32_t bit = 1; bit != stop; bit <<= 1, v += dv, z++) {
+                    if (v >> 11 >= *z) m |= bit;
+                }
             }
-        } else {
-            for (int i = 0; i < n; i++, d += dd) m |= (uint32_t)(depth_raw(d) >= z[i]) << i;
+            return m;
         }
-        return m;
-    }
-    if ((first <= 0 && last <= 0) || (first >= 0xffff && last >= 0xffff)) {
-        const uint16_t v = first <= 0 ? 0 : 0xffff;
-        for (int i = 0; i < n; i++) zv[i] = v;
+        for (int i = 0; i < n; i++, v += dv) zv[i] = (uint16_t)(v >> 11);
     } else {
         for (int i = 0; i < n; i++, d += dd) zv[i] = (uint16_t)depth16(d);
     }
@@ -737,11 +802,22 @@ static uint32_t draw_tri(const frame_t* f, const tri_t* t, const state_t* st, in
                     p.ou = du[y & 1][x & 1], p.xu = p.ou ^ du[y & 1][~x & 1];
                     p.ov = dv[y & 1][x & 1], p.xv = p.ov ^ dv[y & 1][~x & 1];
                 }
+                if (!k.filter) {  // the texture's width to 2^32
+                    const int up = k.level.umask ? 16 - t0->lw : 31;
+                    p.u <<= up, p.du <<= up, p.ou <<= up, p.xu <<= up;
+                    if (up == 31) p.u = p.du = p.ou = p.xu = 0;
+                }
             }
             k.fn[k.how](crow + x, zlate, zv, mask, n, &k.level, &p);
         }
     }
     return pixels;
+}
+
+static inline void put(frame_t* f, uint32_t* at, uint32_t i) {
+    for (int b = f->tris[i].band0; b <= f->tris[i].band1; b++) {
+        f->refs[at[b]++] = (uint16_t)i;
+    }
 }
 
 void sgl_bin(frame_t* f) {
@@ -752,10 +828,27 @@ void sgl_bin(frame_t* f) {
         n += f->count[i];
     }
     f->first[bands] = n;
-    for (uint32_t i = 0; i < f->ntris; i++) {
-        for (int b = f->tris[i].band0; b <= f->tris[i].band1; b++) {
-            f->refs[at[b]++] = (uint16_t)i;
+    for (uint32_t i = 0; i < f->ntris;) {
+        if (f->tris[i].barrier) {
+            put(f, at, i++);
+            continue;
         }
+        // A run of triangles with a depth test: the opaque ones by nearness,
+        // each list in the order it came in, then the others in their turn.
+        uint16_t head[SGL_NEAR + 1], tail[SGL_NEAR + 1];
+        memset(head, 0xff, sizeof head);
+        uint32_t end = i;
+        for (; end < f->ntris && !f->tris[end].barrier; end++) {
+            const int k = f->tris[end].near;
+            if (head[k] == 0xffff) head[k] = (uint16_t)end;
+            else f->next[tail[k]] = (uint16_t)end;
+            tail[k] = (uint16_t)end;
+            f->next[end] = 0xffff;
+        }
+        for (int k = SGL_NEAR; k >= 0; k--) {
+            for (uint32_t t = head[k]; t != 0xffff; t = f->next[t]) put(f, at, t);
+        }
+        i = end;
     }
 }
 

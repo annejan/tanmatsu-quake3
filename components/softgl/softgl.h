@@ -36,6 +36,10 @@ void* sgl_plat_alloc(size_t size);       // large, slow memory is fine
 void* sgl_plat_alloc_fast(size_t size);  // internal RAM, for the bands
 void  sgl_plat_free(void* p);
 uint32_t sgl_plat_us(void);  // a clock
+// The calling core goes on with other work: for the counters of the chip.
+enum { SGL_WORK_ENGINE, SGL_WORK_DRAW, SGL_WORK_WAIT, SGL_WORKS };
+void  sgl_plat_work(int work);
+void  sgl_plat_log_work(uint32_t frames);  // a frame's share since the last call
 bool  sgl_plat_low(int level);  // little memory left: leave out the largest level of a texture (1), or two (2)
 void  sgl_plat_kick(void);               // a frame waits: some worker calls sgl_work()
 void  sgl_plat_wait(void);               // until sgl_plat_done() was called for it

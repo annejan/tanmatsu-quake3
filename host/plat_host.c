@@ -42,6 +42,8 @@ bool sgl_plat_low(int level) {
     const char *e = getenv("SGL_TEX_KB");
     return e && (int)(sgl_stats.tex_bytes / 1024) > atoi(e) - (level == 1 ? 2000 : 1000);
 }
+void sgl_plat_work(int work) { (void)work; }
+void sgl_plat_log_work(uint32_t frames) { (void)frames; }
 uint32_t sgl_plat_us(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);

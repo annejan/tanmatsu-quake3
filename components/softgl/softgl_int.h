@@ -21,7 +21,11 @@ typedef struct {
 typedef struct { float x, y, iw; } pos_t;
 typedef struct { float s, t; uint32_t rgba; } attr_t;
 typedef struct { float s, t; } attr1_t;
-typedef struct { uint16_t v[3], state; uint8_t band0, band1; } tri_t;
+// near: how near its nearest corner is, for an opaque triangle, 1 to
+// SGL_NEAR; 0: draw it in its turn. In a run of both kinds the opaque ones go
+// first, nearest first, so that the depth test saves pixels.
+#define SGL_NEAR 63
+typedef struct { uint16_t v[3], state; uint8_t band0, band1, near, barrier; } tri_t;
 
 enum { BL_OPAQUE, BL_ALPHA, BL_ADD, BL_FILTER, BL_DARK, BL_LIGHT, BL_GENERIC };
 enum { AT_NONE, AT_GT0, AT_LT80, AT_GE80 };
@@ -32,6 +36,7 @@ typedef struct {
     uint8_t  cmd, blend, atest, env1;
     uint8_t  src, dst;  // blend factors, for BL_GENERIC
     bool     ztest, zequal, zwrite;
+    bool     opaque;  // hides what is behind it: may be drawn out of turn
     bool     clear_colour, clear_depth;
     uint16_t clear_value;
     int16_t  sx0, sy0, sx1, sy1;  // scissor, y down, x1 and y1 not included
@@ -55,6 +60,7 @@ typedef struct {
     attr1_t* attr1;
     state_t* states;
     uint16_t* refs;  // triangle numbers, band after band
+    uint16_t* next;  // for the order of the opaque triangles
     uint32_t ntris, npos, nattr, nattr1, nstates, nrefs;
     uint32_t count[MAX_BANDS], first[MAX_BANDS + 1];
     bool     load;  // the bands begin with what the picture has, not black

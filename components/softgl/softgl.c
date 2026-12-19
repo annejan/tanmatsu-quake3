@@ -431,6 +431,7 @@ static bool state_of(state_t* s, bool tc0, bool tc1) {
             default: s->env1 = !s->t1.mipped && s->t1.clamp && s->t1.fmt == FMT_565 ? ENV_LIGHTMAP : ENV_MODULATE;
         }
     }
+    s->opaque = s->blend == BL_OPAQUE && s->atest == AT_NONE && s->ztest && s->zwrite && !s->zequal;
     return true;
 }
 
@@ -440,6 +441,14 @@ static bool add_state(const state_t* s) {
     }
     cur->states[cur->nstates++] = *s;
     return true;
+}
+
+static inline float max3(float a, float b, float c) { return a > b ? (a > c ? a : c) : b > c ? b : c; }
+// Two steps in each doubling of 1/w, from 1 in 2^30 to 4.
+static inline uint8_t near_of(float iw) {
+    union { float f; uint32_t u; } v = {iw};
+    const int n = (int)(v.u >> 22) - ((127 - 30) << 1);
+    return (uint8_t)(n < 1 ? 1 : n > SGL_NEAR ? SGL_NEAR : n);
 }
 
 static void add_tri(const state_t* s, int state, unsigned a, unsigned b, unsigned c) {
@@ -459,7 +468,10 @@ static void add_tri(const state_t* s, int state, unsigned a, unsigned b, unsigne
         return;
     }
     cur->nrefs += b1 - b0 + 1;
-    cur->tris[cur->ntris++] = (tri_t){{(uint16_t)a, (uint16_t)b, (uint16_t)c}, (uint16_t)state, (uint8_t)b0, (uint8_t)b1};
+    tri_t* t = &cur->tris[cur->ntris++];
+    *t = (tri_t){{(uint16_t)a, (uint16_t)b, (uint16_t)c}, (uint16_t)state, (uint8_t)b0, (uint8_t)b1, 0, 0};
+    if (s->opaque) t->near = near_of(s->zscale * max3(p[a].iw, p[b].iw, p[c].iw));
+    t->barrier = !s->ztest;
     for (int i = b0; i <= b1; i++) cur->count[i]++;
 }
 
@@ -722,7 +734,7 @@ static void g_Clear(GLbitfield mask) {
     if (cur->nstates >= MAX_STATES || cur->ntris >= MAX_TRIS || cur->nrefs + (b1 - b0 + 1) > MAX_REFS) return;
     add_state(&s);
     cur->nrefs += b1 - b0 + 1;
-    cur->tris[cur->ntris++] = (tri_t){{0, 0, 0}, (uint16_t)(cur->nstates - 1), (uint8_t)b0, (uint8_t)b1};
+    cur->tris[cur->ntris++] = (tri_t){{0, 0, 0}, (uint16_t)(cur->nstates - 1), (uint8_t)b0, (uint8_t)b1, 0, 1};
     for (int i = b0; i <= b1; i++) cur->count[i]++;
 }
 
@@ -738,16 +750,19 @@ static void start_frame(frame_t* f) {
 void sgl_work(int worker) {
     const int      n  = (sgl_h + SGL_BAND_ROWS - 1) / SGL_BAND_ROWS;
     uint32_t       t0 = sgl_plat_us();
+    sgl_plat_work(SGL_WORK_DRAW);
     for (;;) {
         const int b = atomic_fetch_add(&next_band, 1);
-        if (b >= n) return;
+        if (b >= n) break;
         atomic_fetch_add(&pixel_count, sgl_draw_band(drawing, b, &bands[worker]));
         if (worker == 1) {  // before the last band is reported
             const uint32_t t1 = sgl_plat_us();
             sgl_stats.us_raster += t1 - t0, t0 = t1;
         }
+        if (worker == 1) sgl_plat_work(SGL_WORK_DRAW);  // adds up what it did
         if (atomic_fetch_sub(&bands_left, 1) == 1) sgl_plat_done();
     }
+    sgl_plat_work(SGL_WORK_WAIT);
 }
 
 static void hand_over(frame_t* f) {
@@ -768,6 +783,7 @@ void sgl_finish(void) {
         sgl_plat_wait();
         sgl_stats.us_help += t1 - t0, sgl_stats.us_wait += sgl_plat_us() - t1;
         sgl_stats.frames++;
+        sgl_plat_work(SGL_WORK_ENGINE);
         in_flight = false;
         sgl_stats.tris = drawing->ntris, sgl_stats.verts = drawing->nattr, sgl_stats.states = drawing->nstates;
         sgl_stats.pixels = atomic_load(&pixel_count);
@@ -887,10 +903,11 @@ bool sgl_init(int width, int height) {
             f->tris = sgl_plat_alloc(MAX_TRIS * sizeof(tri_t)), f->pos = sgl_plat_alloc(MAX_POS * sizeof(pos_t));
             f->attr = sgl_plat_alloc(MAX_ATTR * sizeof(attr_t)), f->attr1 = sgl_plat_alloc(MAX_ATTR1 * sizeof(attr1_t));
             f->states = sgl_plat_alloc(MAX_STATES * sizeof(state_t)), f->refs = sgl_plat_alloc(MAX_REFS * 2);
+            f->next = sgl_plat_alloc(MAX_TRIS * 2);
             bands[i].colour = sgl_plat_alloc_fast(SGL_BAND_ROWS * SGL_MAX_W * 2);
             bands[i].depth  = sgl_plat_alloc_fast(SGL_BAND_ROWS * SGL_MAX_W * 2);
         }
-        if (!f->tris || !f->pos || !f->attr || !f->attr1 || !f->states || !f->refs || !bands[i].colour || !bands[i].depth) {
+        if (!f->tris || !f->pos || !f->attr || !f->attr1 || !f->states || !f->refs || !f->next || !bands[i].colour || !bands[i].depth) {
             return false;
         }
         start_frame(f);

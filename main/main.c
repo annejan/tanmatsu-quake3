@@ -299,6 +299,7 @@ static void heartbeat(void) {
             ESP_LOGI(TAG, "frame: %.1f ms; core 0: engine %.1f, draws %.1f, waits %.1f; core 1 draws %.1f",
                      secs * 1e3f / n, secs * 1e3f / n - help - wait, help, wait,
                      (g.us_raster - before.us_raster) / 1e3f / n);
+            sgl_plat_log_work(n);
         }
         before = g;
         q3_fastread_stats_t io;
