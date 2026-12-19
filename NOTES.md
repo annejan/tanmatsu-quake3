@@ -61,7 +61,9 @@
 - 16: 17.3 fps. The mixer keeps decoded sound, but 16 places were too few for 21 sounds: no gain.
 - 17: 17.6 fps, with 4.4 MB of textures (build 16: 2.5). All maps fit in the PC build with a hunk of 11 MB and a zone of 1.6 MB; a
   full one goes on in the heap. On the badge q3dm11 plays (15 to 17 fps) and q3dm15 has 5.0 MB of
-  textures (was 3.1). q3ctf2 still runs out on the badge ("Hunk_Alloc failed on 357984", back to
+  textures (was 3.1). Sound: 24 places, the decoded samples equal a fresh decode in three PC
+  runs; at 17 fps the demo decodes 52% of what it mixes (32 places 44%, 40 places 39%, not
+  worth 8 KB each). q3ctf2 is about 1 MB short on the badge ("Hunk_Alloc failed on 357984", back to
   the menu, the next map loads).
 - Not judged by a human since build 1: menu, sound, keys, the light blue blinks.
 

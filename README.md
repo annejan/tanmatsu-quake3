@@ -48,7 +48,8 @@ make install DEVICE=tanmatsu         # upload over badgelink
 make run DEVICE=tanmatsu
 ```
 
-Debug builds read these files in `/quake3` on the card:
+For tests, the app reads these files in `/quake3` on the card. `volume.txt` works
+in debug builds only:
 
 | File | What |
 |---|---|

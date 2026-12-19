@@ -1,0 +1,35 @@
+Quake III Arena for Tanmatsu
+============================
+
+The app is built from ioquake3 and needs the data of the original game, which
+is not included. The parts have these licences. LICENSES/ has the licence
+texts of this repository's files; REUSE.toml and the SPDX header of each
+source file say which file is under which.
+
+The app as a whole is under the GNU General Public License, version 3 or
+later (LICENSES/GPL-3.0-or-later.txt), because parts of tanmatsu-port-kit
+are. Each part keeps its own licence. All of them allow this combination.
+
+1. ioquake3 (components/quake3/ioq3, a git submodule) is copyright (C)
+   1999-2005 Id Software, Inc. and the ioquake3 contributors, under the GNU
+   General Public License, version 2 or later (its COPYING.txt and README.md).
+   The patches in patches/ are under the same licence. The app uses two of the
+   libraries that come with it:
+   - zlib 1.3.1, copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler,
+     under the zlib licence.
+   - libjpeg 9f, copyright (C) 1991-2024 Thomas G. Lane, Guido Vollbeding.
+     This software is based in part on the work of the Independent JPEG Group.
+   Its SDL header for key names is under the zlib licence.
+2. tanmatsu-port-kit (port-kit, a git submodule): the crash report and the
+   profiler are under the GNU General Public License, version 3 or later;
+   the other components are under the licences in their own files.
+3. The port (main, components, host, tools) is copyright (c) 2026 Anne Jan
+   Brouwer, under the GNU General Public License, version 2 or later, unless
+   a file says otherwise.
+4. The 8x8 font (main/font) is in the public domain, by Daniel Hepper, after
+   Marcel Sondaar's and IBM's VGA fonts.
+5. The build scaffolding comes from Nicolai Electronics' tanmatsu-template,
+   under CC0-1.0.
+
+Quake III Arena is a trademark of id Software. This is not an official
+product.

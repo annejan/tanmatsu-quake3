@@ -1,0 +1,46 @@
+version = 1
+
+# Quake III Arena for Tanmatsu. LICENSE explains which part of the app is
+# under which licence. Source files carry their own SPDX headers; this file
+# covers the rest. The submodules (components/quake3/ioq3 and port-kit) are
+# other repositories, with their own licence files.
+
+[[annotations]]
+path = ["README.md", "NOTES.md", "LICENSE", "REUSE.toml", ".gitmodules", "components/quake3/hot/functions.txt"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# Changes to ioquake3, under its licence.
+[[annotations]]
+path = "patches/**"
+precedence = "override"
+SPDX-FileCopyrightText = ["1999-2005 Id Software, Inc.", "2026 Anne Jan Brouwer"]
+SPDX-License-Identifier = "GPL-2.0-or-later"
+
+# font8x8 is public domain: https://github.com/dhepper/font8x8
+[[annotations]]
+path = "main/font/font8x8.c"
+precedence = "override"
+SPDX-FileCopyrightText = "Daniel Hepper, Marcel Sondaar, International Business Machines (public domain)"
+SPDX-License-Identifier = "Unlicense"
+
+# The build scaffolding, from Nicolai Electronics' tanmatsu-template.
+[[annotations]]
+path = [
+    ".gitignore",
+    "dependencies.lock",
+    "esp_idf_project_configuration.json",
+    "partition_tables/**",
+    "sdkconfigs/**",
+]
+precedence = "override"
+SPDX-FileCopyrightText = ["2024 Nicolai Electronics", "2026 Anne Jan Brouwer"]
+SPDX-License-Identifier = "CC0-1.0"
+
+# Small stand-in headers and the linker script: the licence is in the file.
+[[annotations]]
+path = ["components/quake3/q3_module.ld.in", "components/quake3/shim/**", "host/badge/stub/**"]
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Anne Jan Brouwer"
+SPDX-License-Identifier = "CC0-1.0"
