@@ -5,8 +5,7 @@
 // on the badge the radio starts (q3_wifi_start), when the first address
 // outside the badge is asked for: to join a game or to look for one. A single
 // player's client and server talk over the loopback in net_chan.c.
-#include "qcommon/q_shared.h"
-#include "qcommon/qcommon.h"
+#include "client/client.h"
 
 #include <arpa/inet.h>
 #include <errno.h>
@@ -21,14 +20,47 @@
 
 static int net_socket = -1;
 
+// Joining takes 7 seconds, and the game stands still: say so. Three times,
+// as the display runs a picture or two behind.
+static void show(const char* text) {
+    static vec4_t black = {0, 0, 0, 1};
+
+    if (!cls.rendererStarted || !cls.charSetShader) return;
+    for (int i = 0; i < 3; i++) {
+        re.BeginFrame(STEREO_CENTER);
+        SCR_FillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, black);
+        SCR_DrawBigString(SCREEN_WIDTH / 2 - (int)strlen(text) * BIGCHAR_WIDTH / 2, 230, text, 1, qfalse);
+        re.EndFrame(NULL, NULL);
+    }
+}
+
+// After a failure not again for a while: a search sends 16 packets, and each
+// would join anew.
+static qboolean join(void) {
+    static qboolean joined, failed;
+    static int      failed_at;
+
+    if (joined) return qtrue;
+    if (failed && Sys_Milliseconds() - failed_at < 15000) return qfalse;
+    show("Joining the Wi-Fi network...");
+    joined = q3_wifi_start();
+    if (!joined) {
+        Com_Printf("No network\n");
+        show("No Wi-Fi: see the launcher's settings");
+        Sys_Sleep(2500);
+        failed    = qtrue;
+        failed_at = Sys_Milliseconds();
+    }
+    // The wait is not time in the game: a search gives up after 5 seconds.
+    com_frameTime = Sys_Milliseconds();
+    return joined;
+}
+
 static qboolean open_socket(void) {
     const int one = 1;
 
     if (net_socket >= 0) return qtrue;
-    if (!q3_wifi_start()) {
-        Com_Printf("No network\n");
-        return qfalse;
-    }
+    if (!join()) return qfalse;
     const int s = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s < 0) {
         Com_Printf("No UDP socket: %s\n", strerror(errno));
@@ -55,6 +87,7 @@ static qboolean open_socket(void) {
 }
 
 void NET_Init(void) {}
+void NET_Host(void) { open_socket(); }
 void NET_Shutdown(void) {
     if (net_socket >= 0) close(net_socket);
     net_socket = -1;

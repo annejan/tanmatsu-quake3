@@ -1,0 +1,61 @@
+The port opens its socket late (port/q3_net.c): also when a game starts from the
+multiplayer menu. Its choice of a dedicated server would close the screen.
+
+diff --git a/code/q3_ui/ui_startserver.c b/code/q3_ui/ui_startserver.c
+index 505f877..59c9c68 100644
+--- a/code/q3_ui/ui_startserver.c
++++ b/code/q3_ui/ui_startserver.c
+@@ -780,7 +780,10 @@ static void ServerOptions_Start( void ) {
+ 	}
+ 
+ 	trap_Cvar_SetValue( "sv_maxclients", Com_Clamp( 0, 12, maxclients ) );
+-	trap_Cvar_SetValue( "dedicated", Com_Clamp( 0, 2, dedicated ) );
++	// A dedicated server closes the game's screen: not on this device. A game
++	// from the multiplayer menu opens the network instead.
++	trap_Cvar_SetValue( "dedicated", 0 );
++	trap_Cvar_SetValue( "net_host", s_serveroptions.multiplayer );
+ 	trap_Cvar_SetValue ("timelimit", Com_Clamp( 0, timelimit, timelimit ) );
+ 	trap_Cvar_SetValue ("fraglimit", Com_Clamp( 0, fraglimit, fraglimit ) );
+ 	trap_Cvar_SetValue ("capturelimit", Com_Clamp( 0, flaglimit, flaglimit ) );
+diff --git a/code/qcommon/net_ip.c b/code/qcommon/net_ip.c
+index 294e4c0..2b8bc8f 100644
+--- a/code/qcommon/net_ip.c
++++ b/code/qcommon/net_ip.c
+@@ -1623,6 +1623,10 @@ Called from NET_Sleep which uses select() to determine which sockets have seen a
+ ====================
+ */
+ 
++void NET_Host( void ) {
++	// the socket is open since the start
++}
++
+ void NET_Event(fd_set *fdr)
+ {
+ 	byte bufData[MAX_MSGLEN + 1];
+diff --git a/code/qcommon/qcommon.h b/code/qcommon/qcommon.h
+index c09c68a..d4be9e7 100644
+--- a/code/qcommon/qcommon.h
++++ b/code/qcommon/qcommon.h
+@@ -179,6 +179,7 @@ qboolean	NET_GetLoopPacket (netsrc_t sock, netadr_t *net_from, msg_t *net_messag
+ void		NET_JoinMulticast6(void);
+ void		NET_LeaveMulticast6(void);
+ void		NET_Sleep(int msec);
++void		NET_Host( void );
+ 
+ 
+ #define	MAX_MSGLEN				16384		// max length of a message, which may
+diff --git a/code/server/sv_init.c b/code/server/sv_init.c
+index 0a69587..c785646 100644
+--- a/code/server/sv_init.c
++++ b/code/server/sv_init.c
+@@ -413,6 +413,10 @@ void SV_SpawnServer( char *server, qboolean killBots ) {
+ 	Com_Printf ("------ Server Initialization ------\n");
+ 	Com_Printf ("Server: %s\n",server);
+ 
++	if ( Cvar_VariableIntegerValue( "net_host" ) && Cvar_VariableIntegerValue( "g_gametype" ) != GT_SINGLE_PLAYER ) {
++		NET_Host();
++	}
++
+ 	// if not running a dedicated server CL_MapLoading will connect the client to the server
+ 	// also print some status stuff
+ 	CL_MapLoading();
