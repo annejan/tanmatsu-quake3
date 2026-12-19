@@ -4,7 +4,7 @@ decoder's state for every 256 samples, so that it can start anywhere, and the
 decoder has a table for its steps.
 
 diff --git a/code/client/snd_adpcm.c b/code/client/snd_adpcm.c
-index 1a114ed..709cda9 100644
+index 1a114ed..4aef0da 100644
 --- a/code/client/snd_adpcm.c
 +++ b/code/client/snd_adpcm.c
 @@ -291,7 +291,7 @@ void S_AdpcmEncodeSound( sfx_t *sfx, short *samples ) {
@@ -47,7 +47,7 @@ index 1a114ed..709cda9 100644
 +	const int				end = offset + count;
 +	int						i, s, value, index;
 +
-+	if ( !steps[0][0] ) {
++	if ( !steps[88][0] ) {	// the last row is never 0
 +		for ( index = 0 ; index < 89 ; index++ ) {
 +			const int step = stepsizeTable[index];
 +			for ( i = 0 ; i < 16 ; i++ ) {

@@ -45,3 +45,26 @@
   load: it counts on a fresh library (`q3_module.ld.in`, `q3_sys.c`). Badge: no.
   Belongs: scaffold/patching.md.
 - libjpeg 9 starts with scale_num = scale_denom = 8, not 1. Badge: no. Belongs: storage-memory.md.
+- Why build 1 ran at the first try: the engine's own sources had run for hours on a PC with
+  the badge's limits (32 bits, 12 MB hunk, 3 MB zone, the same port files), the GL library
+  was checked there picture by picture, and a file write, a missing file and a full heap each
+  had a message on the card. Badge: yes. Belongs: diagnostics.md.
+- What a software GL needs that a real GL hides: the engine's arrays may change after
+  glDrawElements(), so a recorded frame copies them, and the texture's parameters too; a
+  texture upload must wait for the frame that still reads it; EQUAL needs the same depth value
+  from each pass, so every path must compute depth in one way. Badge: yes.
+  Belongs: choosing.md.
+- Quake III mixes the same 0.15 s of sound again in each frame, on purpose, and its ADPCM
+  decoder starts at the head of a 4096-sample block for each sound: 13% of a core. The
+  decoder's state stored for each 256 samples lets it start anywhere (patch 0011).
+  Badge: yes. Belongs: symptoms/6-slow.md.
+- A table "built at the first call" whose test read an entry that is 0 by right was built at
+  every call: 31% of a core, and bit-exact, so the PC test passed. Only the profile on the
+  badge showed it. Time a new fast path on the PC too. Badge: yes. Belongs: diagnostics.md.
+- gcc -O3 made 49 KB of a rasteriser's triangle loop, three times the L1 instruction cache;
+  -O2 with a separate set-up function: 19 KB. Badge: yes. Belongs: scaffold/toolchain.md.
+- The bits of a float are linear in it while the exponent stays: a 4.12 float depth buffer can
+  step as an integer along a piece with one exponent, bit for bit the same for each pass
+  (`raster.c`, depth_test()). Belongs: symptoms/6-slow.md.
+- `timedemo 1` with `demo four` and `nextdemo quit` in the command line is a benchmark with
+  nobody at the badge (126 s at 10 fps). Badge: yes. Belongs: playtest.md.
