@@ -8,3 +8,4 @@ sdkconfig_*
 /esp-idf
 /esp-idf-tools
 badgelink
+*.ppm
