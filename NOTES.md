@@ -72,7 +72,7 @@
   had 17999 vertices, the limit (MAX_POS, MAX_ATTR in `softgl_int.h`). Build 14 had it too.
 - Release build of 17 (revision 18 on the badge), played before v0.1.0: the game, the cinematics
   and the demo from the menu work, and Exit goes to the launcher. The demo takes 64 s; a key,
-  also one pressed while it loads, stops it, as in the original.
+  also one pressed while it loads, stops it, as in the original. Played with a USB mouse.
 - Not judged by a human yet: a match's end and the next match.
 
 ## Lessons for the skill
